@@ -61,7 +61,7 @@ This statusline fixes all of that.
 | **Header** | Model + badges (⚡ fast mode, effort level, ✦ thinking, ◑ output style, ⛭ agent), context % with mini-bar and token count (143.5K/1M, marked ⚠200k+ past the premium threshold), project, git branch + dirty + ↑ahead ↓behind, PR # + review state (clickable), session cost · duration · ~$/hr burn rate, lines +/-, optional session name |
 | **Compaction Warning** | Red warning when context exceeds critical threshold |
 | **Smart Zone** | How much of the ~120k-token span the model still reasons sharply over has been used — the number a 1M window hides. Gauge + % used + tokens/zone |
-| **Rate Limits** | Session (5h) / Weekly (7d) / per-model buckets (Opus, Sonnet, Fable, … auto-detected) / Extra usage — gauge bar + % left + reset time |
+| **Rate Limits** | Session (5h; omitted on plans without a 5-hour window, e.g. Ultra) / Weekly (7d) / per-model buckets (Opus, Sonnet, Fable, … auto-detected) / Extra usage — gauge bar + % left + reset time |
 | **Tool Activity** | Running tools, completed tool counts, active agents |
 | **Token Costs** | Today / Yesterday / Last 30 days — cost & token count |
 | **Budget Alert** | Red warning when daily spending exceeds configured limit |

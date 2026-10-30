@@ -31,7 +31,12 @@ get_oauth_token() {
   local cred_file
   case "$OS_TYPE" in
     Darwin)
-      security find-generic-password -s "Claude Code-credentials" -w 2>/dev/null \
+      # Claude Code >=2.1 suffixes the keychain item with sha256(config dir)[:8];
+      # older logins used the bare name. Newest scheme first.
+      local svc="Claude Code-credentials" cfg_hash
+      cfg_hash=$(printf %s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" | shasum -a 256 | cut -c1-8)
+      { security find-generic-password -s "$svc-$cfg_hash" -w 2>/dev/null \
+        || security find-generic-password -s "$svc" -w 2>/dev/null; } \
         | jq -r '.claudeAiOauth.accessToken // empty'
       return
       ;;
@@ -462,7 +467,7 @@ else
 fi
 
 # API fallback: model-specific buckets (auto-detected) + Session/Weekly if stdin missing
-api_buckets=""
+api_buckets=""; api_error=""
 extra_enabled=""; extra_used_pct=""
 
 if [ "$SHOW_RATE_LIMITS" = "true" ]; then
@@ -483,6 +488,9 @@ if [ "$SHOW_RATE_LIMITS" = "true" ]; then
   need_refresh=1
   if [ -f "$CACHE_FILE" ]; then
     cache_age=$(( $(date +%s) - $(get_mtime "$CACHE_FILE") ))
+    # An error body is cached too (so a 429/401 doesn't re-hit the API on every
+    # render), but it retries sooner than good data
+    jq -e '.error' "$CACHE_FILE" >/dev/null 2>&1 && CACHE_TTL=60
     if [ "$cache_age" -lt "$CACHE_TTL" ]; then
       need_refresh=0
     fi
@@ -490,7 +498,8 @@ if [ "$SHOW_RATE_LIMITS" = "true" ]; then
 
   if [ "$need_refresh" -eq 1 ]; then
     usage_data=$(fetch_usage)
-    if [ -n "$usage_data" ] && echo "$usage_data" | jq -e '.five_hour' >/dev/null 2>&1; then
+    # Any JSON object counts: plans without a 5h window (Ultra) have no .five_hour
+    if [ -n "$usage_data" ] && echo "$usage_data" | jq -e 'type == "object"' >/dev/null 2>&1; then
       echo "$usage_data" > "$CACHE_FILE"
     fi
   fi
@@ -502,7 +511,8 @@ if [ "$SHOW_RATE_LIMITS" = "true" ]; then
       @sh "api_7d_used=\(.seven_day.utilization // "" | if . != "" then (. | floor | tostring) else "" end)",
       @sh "api_7d_reset=\(.seven_day.resets_at // "")",
       @sh "extra_enabled=\(.extra_usage.is_enabled // false)",
-      @sh "extra_used_pct=\(if .extra_usage.utilization then (.extra_usage.utilization | floor | tostring) else "" end)"
+      @sh "extra_used_pct=\(if .extra_usage.utilization then (.extra_usage.utilization | floor | tostring) else "" end)",
+      @sh "api_error=\(if .error then (.error.message // .error.type // "unknown error") else "" end)"
     ' "$CACHE_FILE")"
 
     # Any seven_day_<bucket> with data (Opus/Sonnet/Fable/... — keys change over time).
@@ -653,6 +663,7 @@ if [ "$SHOW_RATE_LIMITS" = "true" ]; then
   fi
   print_limit_line "Session" "$five_hour_used" "$five_hour_reset"
   print_limit_line "Weekly"  "$seven_day_used" "$seven_day_reset"
+  [ -n "$api_error" ] && printf "  \033[2m✗ usage API: %s\033[0m\n" "$api_error"
   if [ -n "$api_buckets" ]; then
     while IFS=$'\t' read -r bkt_name bkt_used bkt_reset; do
       [ -z "$bkt_name" ] && continue

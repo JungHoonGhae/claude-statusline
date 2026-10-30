@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.7.1] — 2026-10-31
+
+### Changed
+- **Plans without a 5-hour window (Ultra) no longer break the usage API cache.**
+  The fallback cached a response only if it carried `five_hour`, so once that
+  bucket is gone the Weekly / per-model / Extra rows went stale and every render
+  re-hit the API. Any JSON object is cached now; the `Session` row is simply
+  omitted when neither stdin nor the API reports a 5-hour bucket.
+- **Keychain lookup follows Claude Code's new item name.** Recent Claude Code
+  stores the OAuth token under `Claude Code-credentials-<sha256(config dir)[:8]>`;
+  the bare name is still tried second, so older logins keep working.
+
+### Fixed
+- A usage API error (`429`, `401`, …) now prints a dim `✗ usage API: <message>`
+  row instead of blanking the per-model buckets, and is cached for 60s so an
+  erroring API isn't called on every render.
+
 ## [1.7.0] — 2026-07-28
 
 ### Added
@@ -152,6 +169,7 @@ All notable changes to this project are documented here. The format is based on
   tool/agent activity, and daily/monthly token costs. Plugin marketplace support,
   one-liner installer, and Windows (Git Bash / MSYS2 / WSL) support.
 
+[1.7.1]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.4.2...v1.5.0
