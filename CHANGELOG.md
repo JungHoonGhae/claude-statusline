@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.8.0] — 2026-12-02
+
 ### Added
 - **Ultracode badge.** When ultracode is active (`/effort ultracode`, the
   `/model` picker, or `ultracode: true` in `settings.json`) the header shows a
@@ -13,13 +15,41 @@ All notable changes to this project are documented here. The format is based on
   reports `xhigh` on stdin either way, so the state is read from the last 4 MB
   of the transcript (the `ultra_effort_enter`/`exit` events and the `/effort` +
   `/model` command output), falling back to the launch state in `settings.json`.
+  (Thanks to @notbucki, #10.)
+- **Automated verification scripts** (`scripts/test-statusline.sh` and
+  `scripts/test-ultracode-badge.sh`) covering manifest/hook checks, plugin setup,
+  locale handling, model-scoped limits, Windows CRLF/path handling, and ultracode
+  detection.
 
 ### Fixed
-- The premium long-context marker now reads `⚠️ 200k+`: U+26A0 is drawn two
-  cells wide by most terminal fonts but counted as one cell (wcwidth 1), so the
-  sign overlapped the `2` — and a space alone still lets the next cell clip the
-  glyph under a multiplexer such as tmux. The variation selector U+FE0F declares
-  the emoji width so the cell count matches the glyph; the space keeps it legible.
+- **Windows PowerShell plugin visibility (#4, #12).**
+  - Quoted `${CLAUDE_PLUGIN_ROOT}` in `hooks/hooks.json` so Windows backslashes
+    and spaces in user paths no longer break the `SessionStart` setup hook.
+  - `scripts/setup.sh` no longer silently skips registering `statusLine` in an
+    existing `settings.json` when `jq` is absent (falling back to `node`,
+    `python3`/`python`, or `powershell.exe`/`pwsh`), emits a Windows-safe quoted
+    forward-slash command (`bash "C:/Users/.../.claude/statusline-command.sh"`),
+    and upgrades the legacy `bash ~/.claude/statusline-command.sh` entry on
+    Windows.
+  - Native Windows `jq.exe` CRLF output (`\r\n`) is now stripped in
+    `statusline.sh` and `ccusage-cache.sh` while preserving `jq`'s exit code,
+    and Windows backslash paths are normalized for `cwd` and transcript file
+    targets.
+- **Model-scoped weekly limits from `limits[]` (#5, #6).** Read both legacy
+  top-level `seven_day_<model>` keys and newer `limits[]` entries with
+  `kind: "weekly_scoped"`, folding display names (e.g. `Claude Opus 4.5` →
+  `Opus`) and deduplicating to the highest utilization so exhausted quotas are
+  never silently hidden. (Thanks to @notbucki.)
+- **Comma-decimal locales (#7, #8).** Pin `LC_NUMERIC=C` (demoting `LC_ALL` to
+  `LC_CTYPE` first) so locales such as `de_DE.UTF-8` and `fr_FR.UTF-8` parse
+  costs, burn rate, and rate-limit percentages cleanly while keeping UTF-8
+  multi-byte character slicing for session names. (Thanks to @notbucki.)
+- **Premium long-context marker width (#11).** The marker now reads `⚠️ 200k+`:
+  U+26A0 is drawn two cells wide by most terminal fonts but counted as one cell
+  (wcwidth 1), so the sign overlapped the `2` — and a space alone still lets the
+  next cell clip the glyph under a multiplexer such as tmux. The variation
+  selector U+FE0F declares the emoji width so the cell count matches the glyph;
+  the space keeps it legible. (Thanks to @notbucki.)
 
 ## [1.7.1] — 2026-10-31
 
@@ -184,6 +214,7 @@ All notable changes to this project are documented here. The format is based on
   tool/agent activity, and daily/monthly token costs. Plugin marketplace support,
   one-liner installer, and Windows (Git Bash / MSYS2 / WSL) support.
 
+[1.8.0]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.5.0...v1.6.0

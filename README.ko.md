@@ -58,7 +58,7 @@ Claude Code 기본 상태줄은 모델 이름과 비용만 보여줍니다. 다�
 
 | 영역 | 세부 내용 |
 |---------|---------|
-| **헤더** | 모델 + 배지(⚡ fast mode, effort 레벨, ✦ thinking, ◑ output style, ⛭ agent), 미니 막대와 토큰 수가 함께 표시되는 컨텍스트 %(143.5K/1M, 프리미엄 임계값 초과 시 ⚠200k+ 표시), 프로젝트, git 브랜치 + dirty + ↑ahead ↓behind, PR 번호 + 리뷰 상태(클릭 가능), 세션 비용 · 소요 시간 · ~$/hr 소모율, 추가/삭제 줄 수, 선택적 세션 이름 |
+| **헤더** | 모델 + 배지(⚡ fast mode, effort 레벨 또는 `ultracode`, ✦ thinking, ◑ output style, ⛭ agent), 미니 막대와 토큰 수가 함께 표시되는 컨텍스트 %(143.5K/1M, 프리미엄 임계값 초과 시 ⚠️ 200k+ 표시), 프로젝트, git 브랜치 + dirty + ↑ahead ↓behind, PR 번호 + 리뷰 상태(클릭 가능), 세션 비용 · 소요 시간 · ~$/hr 소모율, 추가/삭제 줄 수, 선택적 세션 이름 |
 | **컴팩션 경고** | 컨텍스트가 임계값을 넘으면 빨간 경고 |
 | **스마트 존** | 모델이 또렷하게 추론하는 ~120k 토큰 구간을 얼마나 썼는지 — 1M 윈도우가 가려버리는 숫자. 게이지 + 사용 % + 토큰/구간 |
 | **사용량 한도** | Session(5h, Ultra처럼 5시간 창이 없는 플랜에서는 생략) / Weekly(7d) / 모델별 버킷(Opus, Sonnet, Fable, … 자동 감지) / Extra usage — 게이지 막대 + 남은 % + 리셋 시간 |
@@ -71,11 +71,12 @@ Claude Code 기본 상태줄은 모델 이름과 비용만 보여줍니다. 다�
 | 배지 | 의미 |
 |-------|---------|
 | `⚡fast` | Fast mode 활성화 |
-| `high` | 추론 effort 레벨 (low/medium/high/max) |
+| `high` | 추론 effort 레벨 (low/medium/high/xhigh/max) |
+| `ultracode` | Ultracode 활성 — xhigh effort + 상시 동적 워크플로우 오케스트레이션 (세션 범위; effort 배지 대체) |
 | `✦` | Extended thinking 활성화 |
 | `◑explanatory` | 활성 output style (`default`가 아닐 때만) |
 | `⛭security-reviewer` | 활성 에이전트 (`--agent` 세션 중) |
-| `⚠200k+` | 200k 프리미엄 장문맥 과금 임계값 초과 (200k 초과 컨텍스트 모델 한정) |
+| `⚠️ 200k+` | 200k 프리미엄 장문맥 과금 임계값 초과 (200k 초과 컨텍스트 모델 한정) |
 | `PR #42 ✓` | 열린 PR — ✓ 승인됨 · ● 대기 중 · ✗ 변경 요청됨 · ◌ 초안 |
 | `+1036 -49` | 이번 세션에서 추가/삭제된 줄 수 |
 
