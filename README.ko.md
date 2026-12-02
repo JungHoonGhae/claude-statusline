@@ -146,8 +146,10 @@ cp statusline.conf.example ~/.claude/statusline.conf
 
 ### 사전 요구사항
 
-- **jq**와 **curl** — 설치 스크립트가 패키지 매니저(brew / apt / dnf / yum / pacman / apk)로 자동 설치합니다
-- **Node.js** (선택) — 토큰 비용 영역은 `npx ccusage@latest`를 실행합니다. 전역 설치는 필요 없습니다
+- **jq**와 **curl** — 설치 스크립트가 패키지 매니저(brew / apt / dnf / yum / pacman / apk)로 자동 설치합니다. Windows에서는 `winget install jqlang.jq`(또는 `scoop install jq` / `choco install jq`)로 설치할 수 있습니다.
+- **Windows (PowerShell)**: 순수 bash 스크립트 실행을 위해 **Git for Windows**(Git Bash)가 필요합니다. PowerShell에서 `bash`가 WSL의 `C:\Windows\System32\bash.exe`가 아닌 Git Bash(`C:\Program Files\Git\bin\bash.exe`)를 가리키도록 `PATH`를 설정해 주세요.
+
+토큰 비용 영역은 순수 bash + jq로 동작합니다(Node.js 불필요). Claude Code의 로컬 트랜스크립트를 직접 읽어 [LiteLLM 가격 데이터베이스](https://github.com/BerriAI/litellm) 기준으로 계산하며, 오프라인이거나 `curl`이 없어도 내장 가격표로 동작합니다.
 
 나중에 의존성이 사라지더라도(예: 컨테이너 재시작 후), 상태줄은 영역을 조용히 숨기는 대신 설치 안내를 표시합니다.
 
@@ -239,6 +241,31 @@ stdout → Claude Code 표시
 | 토큰 비용 | ccusage | 10분 (백그라운드) |
 
 ## 문제 해결
+
+### Windows PowerShell에서 `/plugin install` 후 상태줄이 보이지 않음
+
+`claude-statusline`은 `SessionStart` 훅(`scripts/setup.sh`)으로 스크립트를 복사하고 `~/.claude/settings.json`에 `statusLine`을 등록합니다. Windows PowerShell에서 상태줄이 표시되지 않는다면 아래 세 가지를 확인하세요:
+
+1. **`bash`가 Git Bash를 가리키는지 확인** (WSL의 `bash.exe`와 충돌 주의):
+   ```powershell
+   Get-Command bash
+   ```
+   `C:\Program Files\Git\bin\bash.exe`(또는 `...\Git\usr\bin\bash.exe`)가 나와야 합니다. `bash`를 찾지 못하거나 `C:\Windows\System32\bash.exe`(WSL)가 먼저 잡힌다면 [Git for Windows](https://git-scm.com/downloads/win)를 설치하고 `PATH`에서 `C:\Program Files\Git\bin`을 `System32`보다 앞에 두세요.
+2. **`jq` 설치 확인**:
+   ```powershell
+   winget install jqlang.jq
+   ```
+   설치 후 PowerShell 터미널을 새로 열어 `jq --version`이 출력되는지 확인합니다.
+3. **Claude Code 한 번 재시작**:
+   플러그인의 `SessionStart` 훅이 새 세션 시작 시 `settings.json`에 `statusLine`을 등록하므로, `/plugin install` 또는 `/plugin update` 후 Claude Code를 재시작하면 상태줄이 반영됩니다. `C:\Users\<사용자명>\.claude\settings.json`에 아래와 같이 등록되어 있는지도 확인할 수 있습니다:
+   ```json
+   {
+     "statusLine": {
+       "type": "command",
+       "command": "bash \"C:/Users/YOUR_NAME/.claude/statusline-command.sh\""
+     }
+   }
+   ```
 
 ### Docker/devcontainer 재시작 후 상태줄이 비어 보임
 
