@@ -5,9 +5,15 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-CLAUDE_DIR="$HOME/.claude"
+OS_TYPE="$(uname -s)"
+IS_WINDOWS=0
+case "$OS_TYPE" in
+  MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;;
+esac
+CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-${HOME:-$USERPROFILE}/.claude}"
 SETTINGS_FILE="$CLAUDE_DIR/settings.json"
 CONF_FILE="$CLAUDE_DIR/statusline.conf"
+TARGET_CMD="$CLAUDE_DIR/statusline-command.sh"
 
 echo "Installing Claude Code Custom Statusline..."
 echo ""
@@ -40,6 +46,7 @@ ensure_dep() {
   echo "    macOS:         brew install $pkg"
   echo "    Debian/Ubuntu: sudo apt-get install -y $pkg"
   echo "    Alpine:        apk add $pkg"
+  echo "    Windows:       winget install jqlang.jq (for jq)"
   return 1
 }
 
@@ -66,6 +73,19 @@ else
   echo "  statusline.conf already exists — skipped"
 fi
 
+if [ "$IS_WINDOWS" -eq 1 ]; then
+  if command -v cygpath >/dev/null 2>&1; then
+    WIN_TARGET_CMD="$(cygpath -m "$TARGET_CMD")"
+  else
+    WIN_TARGET_CMD="${TARGET_CMD//\\//}"
+  fi
+  STATUSLINE_CMD="bash \"${WIN_TARGET_CMD}\""
+elif [ -z "$CLAUDE_CONFIG_DIR" ]; then
+  STATUSLINE_CMD="bash ~/.claude/statusline-command.sh"
+else
+  STATUSLINE_CMD="bash \"${TARGET_CMD}\""
+fi
+
 # Update settings.json
 if [ -f "$SETTINGS_FILE" ]; then
   if jq -e '.statusLine' "$SETTINGS_FILE" >/dev/null 2>&1; then
@@ -83,18 +103,11 @@ if [ -f "$SETTINGS_FILE" ]; then
     fi
   fi
 
-  jq '.statusLine = {"type": "command", "command": "bash ~/.claude/statusline-command.sh"}' \
+  jq --arg cmd "$STATUSLINE_CMD" '.statusLine = {"type": "command", "command": $cmd}' \
     "$SETTINGS_FILE" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "$SETTINGS_FILE"
   echo "  Updated settings.json"
 else
-  cat > "$SETTINGS_FILE" <<'EOF'
-{
-  "statusLine": {
-    "type": "command",
-    "command": "bash ~/.claude/statusline-command.sh"
-  }
-}
-EOF
+  jq -n --arg cmd "$STATUSLINE_CMD" '{statusLine: {type: "command", command: $cmd}}' > "$SETTINGS_FILE"
   echo "  Created settings.json"
 fi
 

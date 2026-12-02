@@ -33,6 +33,23 @@ export LC_NUMERIC=C
 
 # ── Platform Detection ────────────────────────────────────────────────────────
 OS_TYPE="$(uname -s)"
+HOME_DIR="${HOME:-$USERPROFILE}"
+case "$OS_TYPE" in
+  MINGW*|MSYS*|CYGWIN*)
+    set -o igncr 2>/dev/null || true
+    if [ -n "$HOME_DIR" ] && command -v cygpath >/dev/null 2>&1; then
+      HOME_DIR="$(cygpath -u "$HOME_DIR")"
+    fi
+    ;;
+esac
+CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME_DIR/.claude}"
+case "$OS_TYPE" in
+  MINGW*|MSYS*|CYGWIN*)
+    if command -v cygpath >/dev/null 2>&1; then
+      CLAUDE_DIR="$(cygpath -u "$CLAUDE_DIR")"
+    fi
+    ;;
+esac
 
 get_mtime() {
   case "$OS_TYPE" in
@@ -65,7 +82,7 @@ get_oauth_token() {
       ;;
     MINGW*|MSYS*|CYGWIN*)
       # Windows (Git Bash / MSYS2 / Cygwin): ~/.claude/.credentials.json
-      cred_file="$HOME/.claude/.credentials.json"
+      cred_file="$CLAUDE_DIR/.credentials.json"
       if [ ! -f "$cred_file" ] && [ -n "$APPDATA" ]; then
         cred_file="$APPDATA/Claude/credentials.json"
       fi
@@ -76,7 +93,7 @@ get_oauth_token() {
       ;;
   esac
   # Linux: try credentials file, then secret-tool (GNOME Keyring)
-  cred_file="$HOME/.claude/.credentials.json"
+  cred_file="$CLAUDE_DIR/.credentials.json"
   if [ -f "$cred_file" ]; then
     jq -r '.claudeAiOauth.accessToken // empty' "$cred_file" 2>/dev/null
   elif command -v secret-tool >/dev/null 2>&1; then
@@ -90,13 +107,24 @@ get_oauth_token() {
 # Docker containers after restart — only the mounted ~/.claude survives)
 if ! command -v jq >/dev/null 2>&1; then
   cat > /dev/null
-  printf '\n  \033[1;31mclaude-statusline: jq not found\033[0m \033[2m— install it: apt-get install -y jq / apk add jq / brew install jq\033[0m\n\n'
+  printf '\n  \033[1;31mclaude-statusline: jq not found\033[0m \033[2m— install it: brew install jq / apt-get install -y jq / winget install jqlang.jq\033[0m\n\n'
   exit 0
 fi
 
+# Native Windows jq.exe (winget/choco/scoop) emits CRLF line endings; strip \r
+# so bash eval, integer tests, and path checks never see trailing CR bytes.
+case "$OS_TYPE" in
+  MINGW*|MSYS*|CYGWIN*)
+    jq() {
+      command jq "$@" | tr -d '\r'
+      return "${PIPESTATUS[0]}"
+    }
+    ;;
+esac
+
 # ── Cache ─────────────────────────────────────────────────────────────────────
 # Per-user dir — a shared /tmp path collides (and leaks data) between users
-CACHE_DIR="${TMPDIR:-/tmp}/claude-statusline-$(id -u)"
+CACHE_DIR="${TMPDIR:-/tmp}/claude-statusline-$(id -u 2>/dev/null || echo 0)"
 mkdir -p "$CACHE_DIR" 2>/dev/null
 
 # ── Configuration ─────────────────────────────────────────────────────────────
@@ -117,7 +145,7 @@ CONTEXT_CRIT_PCT=${CONTEXT_CRIT_PCT:-70}
 SMART_ZONE_TOKENS=${SMART_ZONE_TOKENS:-120000}
 DAILY_BUDGET=${DAILY_BUDGET:-0}
 
-STATUSLINE_CONF="${STATUSLINE_CONF:-$HOME/.claude/statusline.conf}"
+STATUSLINE_CONF="${STATUSLINE_CONF:-$CLAUDE_DIR/statusline.conf}"
 if [ -f "$STATUSLINE_CONF" ]; then
   while IFS='=' read -r key val; do
     key=$(echo "$key" | tr -d '[:space:]')
@@ -235,12 +263,12 @@ if [ "$effort" = "xhigh" ]; then
   case "$uc_event" in
     on)  ultracode=true ;;
     off) ultracode=false ;;
-    *)   [ "$(jq -r '.ultracode // false' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" 2>/dev/null)" = "true" ] && ultracode=true ;;
+    *)   [ "$(jq -r '.ultracode // false' "$CLAUDE_DIR/settings.json" 2>/dev/null)" = "true" ] && ultracode=true ;;
   esac
 fi
 
 # ── Project & Branch ──────────────────────────────────────────────────────────
-project=$(basename "$cwd" 2>/dev/null)
+project=$(basename "${cwd//\\//}" 2>/dev/null)
 
 # Claude Code no longer sends .git in stdin (v2.1.x) — read from the repo directly
 if [ -z "$git_branch" ] && [ -n "$cwd" ] && [ -d "$cwd" ]; then
@@ -787,7 +815,7 @@ if [ "$SHOW_TOOLS" = "true" ] || [ "$SHOW_AGENTS" = "true" ]; then
         if .type == "assistant" and (.message.content | type) == "array" then
           (.message.content)[] | select(.type == "tool_use") |
           {action: "use", id: .id, name: .name, target: (
-            if .name == "Read" or .name == "Write" or .name == "Edit" then (.input.file_path // .input.path // "" | split("/") | .[-1:] | join(""))
+            if .name == "Read" or .name == "Write" or .name == "Edit" then (.input.file_path // .input.path // "" | gsub("\\\\"; "/") | split("/") | .[-1:] | join(""))
             elif .name == "Glob" or .name == "Grep" then (.input.pattern // "")
             elif .name == "Bash" then (.input.command // "" | .[0:30])
             elif .name == "Agent" then (.input.description // .input.subagent_type // "")

@@ -147,7 +147,8 @@ Add to `~/.claude/settings.json`:
 
 ### Prerequisites
 
-- **jq** and **curl** — the installers auto-install these via your package manager (brew / apt / dnf / yum / pacman / apk)
+- **jq** and **curl** — the installers auto-install these via your package manager (brew / apt / dnf / yum / pacman / apk). On Windows, install `jq` with `winget install jqlang.jq` (or `scoop install jq` / `choco install jq`).
+- **Windows (PowerShell)**: requires **Git for Windows** (Git Bash) so `bash` is available. Ensure Git Bash (`C:\Program Files\Git\bin`) is on `PATH` and not shadowed by WSL's `C:\Windows\System32\bash.exe`.
 
 The token cost section is pure bash + jq (no Node.js). It reads Claude Code's local transcripts directly and prices them with per-model rates from [LiteLLM's pricing database](https://github.com/BerriAI/litellm) — fetched once a day via `curl` and cached. Offline or without `curl`, a built-in price table keeps the section working.
 
@@ -244,6 +245,29 @@ stdout → Claude Code displays
 | Token costs | Transcript JSONL + LiteLLM pricing | 10 min (background) |
 
 ## Troubleshooting
+
+### Statusline doesn't appear on Windows PowerShell after `/plugin install`
+
+`claude-statusline` runs pure bash scripts via a `SessionStart` hook (`scripts/setup.sh`). On Windows PowerShell, three things can prevent it from showing up:
+
+1. **Git Bash not on `PATH` (or shadowed by WSL):** Check in PowerShell:
+   ```powershell
+   Get-Command bash
+   ```
+   It should resolve to Git for Windows (e.g. `C:\Program Files\Git\bin\bash.exe` or `...\Git\usr\bin\bash.exe`). If it points to `C:\Windows\System32\bash.exe` (WSL) or is not found, install [Git for Windows](https://git-scm.com/downloads/win) and put `C:\Program Files\Git\bin` ahead of `System32` in your `PATH`, or point `statusLine.command` directly to Git Bash:
+   ```json
+   {
+     "statusLine": {
+       "type": "command",
+       "command": "bash \"C:/Users/YOUR_NAME/.claude/statusline-command.sh\""
+     }
+   }
+   ```
+2. **`jq` not installed:** Install it in PowerShell and restart your terminal:
+   ```powershell
+   winget install jqlang.jq
+   ```
+3. **Restart Claude Code once:** The plugin registers `statusLine` in `~/.claude/settings.json` on `SessionStart`, so after `/plugin install` (or `/plugin update`) restart Claude Code so it loads the updated `settings.json`.
 
 ### Statusline goes blank after a Docker/devcontainer restart
 

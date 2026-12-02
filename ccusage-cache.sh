@@ -12,6 +12,24 @@
 # without it (or offline) the built-in table is used, so the section still works.
 
 OS_TYPE="$(uname -s)"
+HOME_DIR="${HOME:-$USERPROFILE}"
+case "$OS_TYPE" in
+  MINGW*|MSYS*|CYGWIN*)
+    set -o igncr 2>/dev/null || true
+    if [ -n "$HOME_DIR" ] && command -v cygpath >/dev/null 2>&1; then
+      HOME_DIR="$(cygpath -u "$HOME_DIR")"
+    fi
+    ;;
+esac
+CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME_DIR/.claude}"
+case "$OS_TYPE" in
+  MINGW*|MSYS*|CYGWIN*)
+    if command -v cygpath >/dev/null 2>&1; then
+      CLAUDE_DIR="$(cygpath -u "$CLAUDE_DIR")"
+    fi
+    ;;
+esac
+
 get_mtime() {
   case "$OS_TYPE" in
     Darwin) stat -f %m "$1" 2>/dev/null || echo 0 ;;
@@ -27,14 +45,14 @@ days_ago() {
 }
 
 # Must match CACHE_DIR in statusline.sh
-CACHE_DIR="${TMPDIR:-/tmp}/claude-statusline-$(id -u)"
+CACHE_DIR="${TMPDIR:-/tmp}/claude-statusline-$(id -u 2>/dev/null || echo 0)"
 mkdir -p "$CACHE_DIR" 2>/dev/null
 CACHE_FILE="$CACHE_DIR/ccusage.json"
 PRICE_FILE="$CACHE_DIR/litellm-prices.json"
 CACHE_TTL=600         # 10 minutes for a successful result
 ERROR_CACHE_TTL=60    # 1 minute for an error result
 PRICE_TTL=86400       # refresh the LiteLLM price table once a day
-PROJECTS_DIR="$HOME/.claude/projects"
+PROJECTS_DIR="$CLAUDE_DIR/projects"
 LITELLM_URL="https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 
 write_error() {
@@ -57,6 +75,14 @@ if [ -f "$CACHE_FILE" ]; then
 fi
 
 command -v jq >/dev/null 2>&1 || write_error "jq not found"
+case "$OS_TYPE" in
+  MINGW*|MSYS*|CYGWIN*)
+    jq() {
+      command jq "$@" | tr -d '\r'
+      return "${PIPESTATUS[0]}"
+    }
+    ;;
+esac
 [ -d "$PROJECTS_DIR" ] || write_error "no usage data at ~/.claude/projects"
 
 # Refresh the LiteLLM price table (curl) when it's older than a day. On any
