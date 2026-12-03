@@ -86,8 +86,37 @@ else
   STATUSLINE_CMD="bash \"${TARGET_CMD}\""
 fi
 
+# Write settings.json through a temp file unique to this process, check the
+# result, and rename it into place; never touch one that is not a JSON object
+# (empty, corrupt, or caught mid-write by a running Claude Code session).
+settings_is_object() {
+  jq -s -e 'length == 1 and (.[0] | type) == "object"' "$1" >/dev/null 2>&1
+}
+write_settings() {
+  local tmp="${SETTINGS_FILE}.tmp.$$"
+  if jq --arg cmd "$STATUSLINE_CMD" '.statusLine = {"type": "command", "command": $cmd}' \
+       "$SETTINGS_FILE" > "$tmp" && [ -s "$tmp" ] && settings_is_object "$tmp" \
+     && mv -f "$tmp" "$SETTINGS_FILE"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
 # Update settings.json
 if [ -f "$SETTINGS_FILE" ]; then
+  if ! settings_is_object "$SETTINGS_FILE"; then
+    echo "  $SETTINGS_FILE is not a JSON object — left unchanged."
+    echo "  Fix it or restore it from a backup, then run the installer again."
+    exit 1
+  fi
+  if jq -e --arg cmd "$STATUSLINE_CMD" '.statusLine == {"type": "command", "command": $cmd}' \
+       "$SETTINGS_FILE" >/dev/null 2>&1; then
+    echo "  settings.json already points at this statusline — unchanged"
+    echo ""
+    echo "Done! Restart Claude Code to see the new statusline."
+    exit 0
+  fi
   if jq -e '.statusLine' "$SETTINGS_FILE" >/dev/null 2>&1; then
     echo ""
     echo "  statusLine is already configured in settings.json."
@@ -103,8 +132,10 @@ if [ -f "$SETTINGS_FILE" ]; then
     fi
   fi
 
-  jq --arg cmd "$STATUSLINE_CMD" '.statusLine = {"type": "command", "command": $cmd}' \
-    "$SETTINGS_FILE" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "$SETTINGS_FILE"
+  if ! write_settings; then
+    echo "  Could not update $SETTINGS_FILE — left unchanged."
+    exit 1
+  fi
   echo "  Updated settings.json"
 else
   jq -n --arg cmd "$STATUSLINE_CMD" '{statusLine: {type: "command", command: $cmd}}' > "$SETTINGS_FILE"
