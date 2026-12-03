@@ -3,7 +3,8 @@
 #   - Shell syntax checks (bash -n) on every script
 #   - Plugin manifest & hook schema validation (quoting, version parity)
 #   - scripts/setup.sh across Unix, no-jq fallback, custom statusLine preservation,
-#     spaces in paths, and simulated Windows/Git Bash (cygpath + legacy upgrade)
+#     spaces in paths, and simulated Windows/Git Bash (cygpath + legacy upgrade),
+#     plus scripts/test-setup.sh (concurrent starts, empty/corrupt settings.json)
 #   - statusline.sh across locales (de_DE.UTF-8 / C), model-scoped limits[],
 #     ⚠️ 200k+ marker bytes, Windows paths & CRLF jq output, missing jq hint,
 #     responsive tiers, and ultracode badge suite
@@ -98,7 +99,7 @@ cat > "$h2/.claude/settings.json" <<'EOF'
 EOF
 nojq_bin="$tmp/nojq_bin"
 mkdir -p "$nojq_bin"
-for tool in bash sh cp mkdir chmod dirname mv rm tr uname cat; do
+for tool in bash sh cp mkdir chmod dirname mv rm tr uname cat cmp; do
   p=$(command -v "$tool" 2>/dev/null || true)
   [ -n "$p" ] && ln -sf "$p" "$nojq_bin/$tool"
 done
@@ -172,6 +173,13 @@ if PATH="$win_bin:$PATH" HOME="$h4" CLAUDE_CONFIG_DIR= CLAUDE_PLUGIN_ROOT="$REPO
   fi
 else
   bad "setup.sh Windows simulation exited non-zero"
+fi
+
+# 3e. settings.json safety under concurrent session starts (separate suite)
+if bash "$REPO_ROOT/scripts/test-setup.sh" >/dev/null; then
+  ok "scripts/test-setup.sh passes (concurrent starts, empty/corrupt settings.json)"
+else
+  bad "scripts/test-setup.sh failed"
 fi
 
 # ── 4. statusline.sh tests ────────────────────────────────────────────────────

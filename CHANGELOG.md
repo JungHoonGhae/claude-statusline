@@ -6,6 +6,45 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.8.1] — 2026-12-03
+
+### Fixed
+- **Starting several sessions at once could empty `settings.json`.** Since
+  1.8.0 the plugin's `SessionStart` hook (`scripts/setup.sh`) rewrote
+  `settings.json` on every session start, even when nothing changed, through a
+  single shared `settings.json.tmp`. Two sessions starting in the same moment
+  could truncate each other's temp file and rename it into place, leaving
+  `settings.json` at 0 bytes. Every later start then renamed another empty
+  file onto it, so it never recovered by itself, and Claude Code ran with no
+  plugins, hooks, permissions or other settings until the file was restored.
+  Now `setup.sh`, in every branch (`jq`, Windows `jq`, `node`, `python`,
+  PowerShell):
+  - writes `settings.json` only when `statusLine` actually has to change;
+  - leaves a `settings.json` that is not a JSON object (empty, corrupt, or
+    caught mid-write by another process) untouched, instead of rewriting or
+    replacing it;
+  - writes through a temp file unique to its own process, checks the result
+    is a non-empty JSON object, renames it into place, and removes the temp
+    file on any failure.
+  `install.sh` and `install-remote.sh` follow the same rules, and stop with an
+  error rather than touch a `settings.json` that is not a JSON object.
+- `setup.sh` copies `statusline-command.sh` and `ccusage-cache.sh` only when
+  their content differs, through a temp file and a rename, instead of
+  rewriting them in place on every start while other sessions run them.
+
+**If you ran 1.8.0:** check that `~/.claude/settings.json` (or
+`$CLAUDE_CONFIG_DIR/settings.json`) is not empty. If it is, restore it from a
+backup (Time Machine, a dotfiles repo, or another copy you keep), then update
+the plugin. This release leaves an empty `settings.json` alone rather than
+guessing at its contents, so it cannot bring the lost settings back.
+
+### Added
+- `scripts/test-setup.sh`: runs `setup.sh` 24 times in parallel for 20 rounds
+  against a ~56 KB `settings.json` and checks the file stays intact, plus
+  empty/corrupt/non-object `settings.json`, a missing or custom `statusLine`,
+  the no-`jq` fallbacks, and the script copies. `scripts/test-statusline.sh`
+  runs it.
+
 ## [1.8.0] — 2026-12-02
 
 ### Added
@@ -214,6 +253,7 @@ All notable changes to this project are documented here. The format is based on
   tool/agent activity, and daily/monthly token costs. Plugin marketplace support,
   one-liner installer, and Windows (Git Bash / MSYS2 / WSL) support.
 
+[1.8.1]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.6.0...v1.7.0
