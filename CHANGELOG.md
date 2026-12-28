@@ -19,11 +19,13 @@ All notable changes to this project are documented here. The format is based on
   profile's keychain item), so one account's limits and costs never show up
   under another. The LiteLLM price table is still shared. The first refresh
   after updating rebuilds both caches. (#13)
-- **`statusline.conf` values are no longer evaluated by the shell.** `SHOW_*`
-  takes `true` or `false`, the other options a whole number; anything else keeps
-  the previous value and shows a dim hint. Other spellings that happened to hide
-  a section (`no`, `off`, `0`) must become `false`. A trailing `# comment`, as
-  in the README example, now works. (#13)
+- **`statusline.conf` values are no longer evaluated by the shell.** Plain
+  values keep the effect they had: only `true` shows a section, and everything
+  else (`false`, `no`, `off`, `0`, but also `yes`, `1` and `TRUE`) hides it.
+  Values that make no sense now show a dim hint, including a decimal
+  `DAILY_BUDGET`, which never triggered an alert. A trailing `# comment`, as in
+  the README example, now works. Values that relied on the shell, such as
+  `$((20+10))` or `$VAR`, no longer do. (#13)
 - When `id -u` fails, the cache directory uses `$EUID` instead of `0`. (#13)
 - Both caches are written to a temp file and renamed into place, so a redraw
   never reads a half-written one.

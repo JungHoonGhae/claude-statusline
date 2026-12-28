@@ -210,12 +210,39 @@ DAILY_BUDGET=\`touch\${IFS}$tmp/ran2\`
 SHOW_LINKS=true;touch\${IFS}$tmp/ran3"
 render >/dev/null
 check "commands in statusline.conf do not run" "" "$(cd "$tmp" && ls -d ran* 2>/dev/null)"
-check "a rejected value is reported" yes "$(shows 'statusline.conf: SHOW_LINKS=.* ignored')"
+check "a rejected value is reported" yes "$(shows 'statusline.conf: SHOW_LINKS=.* hidden')"
 
 for v in 'true' '"true"' "'true'" ' true ' 'true   # comment (with; symbols)' "true$(printf '\r')"; do
   conf "SHOW_SESSION_NAME=$v"
   check "SHOW_SESSION_NAME=$(printf %s "$v" | tr -d '\r') turns the name on" "yes no" "$(shows my-session) $(shows statusline.conf)"
 done
+# What each value did in v1.8.1, when it was still evaluated, it must go on doing:
+# only `true` shows a section. These rows also pass with SRC pointing at v1.8.1.
+hidden=""; hinted=""
+for v in false no off 0 No OFF False FALSE yes on 1 Yes True TRUE '' '"no"' "'off'" 'false;'; do
+  conf "SHOW_SESSION_NAME=$v"; export SHOW_SESSION_NAME=true
+  [ "$(shows my-session)" = no ] || hidden="$hidden [$v]"
+  [ "$(shows statusline.conf)" = no ] || hinted="$hinted [$v]"
+  unset SHOW_SESSION_NAME
+done
+check "same as v1.8.1: every value but true still hides" "" "$hidden"
+check "values with a clear meaning give no hint" "" "$hinted"
+conf 'SHOW_SESSION_NAME=true;'
+check "same as v1.8.1: a trailing semicolon is fine" yes "$(shows my-session)"
+conf 'SHOW_SESSION_NAME=maybe'
+check "same as v1.8.1: an unknown value hides" no "$(SHOW_SESSION_NAME=true shows my-session)"
+check "an unknown value is reported" yes "$(shows "SHOW_SESSION_NAME='maybe' is not true or false")"
+
+budget() { conf "DAILY_BUDGET=$1"; SHOW_CCUSAGE=true shows 'Budget:'; }
+rm -rf "$TMPDIR"; mkdir -p "$TMPDIR"; bash "$CC"; got=""   # today: $6
+for v in 5 7 +5 -1 05 '"5"' '5;' 5.50 off; do got="$got$v:$(budget "$v") "; done
+check "same as v1.8.1: which budgets alert at \$6" \
+  '5:yes 7:no +5:yes -1:no 05:yes "5":yes 5;:yes 5.50:no off:no ' "$got"
+conf 'DAILY_BUDGET=5.50'
+check "a decimal budget, which never worked, is now reported" yes "$(shows "DAILY_BUDGET='5.50' is not a whole number")"
+conf 'SMART_ZONE_TOKENS=12k'
+check "same as v1.8.1: a bad SMART_ZONE_TOKENS turns the row off with a hint" yes "$(shows "SMART_ZONE_TOKENS='12k' is not a number")"
+
 conf 'SHOW_SESSION_NAME=false'
 check "the conf file still wins over the environment" no "$(SHOW_SESSION_NAME=true shows my-session)"
 conf 'CONTEXT_CRIT_PCT=50   # Red'

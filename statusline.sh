@@ -155,14 +155,17 @@ CONTEXT_CRIT_PCT=${CONTEXT_CRIT_PCT:-70}
 SMART_ZONE_TOKENS=${SMART_ZONE_TOKENS:-120000}
 DAILY_BUDGET=${DAILY_BUDGET:-0}
 
-# Values are assigned as plain text, never evaluated. Anything that is not
-# true/false (SHOW_*) or a whole number (the rest) is ignored and reported.
+# Values are assigned as plain text, never evaluated. SHOW_*: only `true` shows a
+# section. Every other value hides it, as it always has — `yes` and `1` included,
+# so that nothing hidden reappears on an update. Values that make no sense are
+# reported.
 STATUSLINE_CONF="${STATUSLINE_CONF:-$CLAUDE_DIR/statusline.conf}"
 conf_err=""
 if [ -f "$STATUSLINE_CONF" ]; then
   while IFS='=' read -r key val; do
     key=$(echo "$key" | tr -d '[:space:]')
     val=$(echo "${val%%#*}" | tr -d '[:space:]')
+    val=${val%;}
     case "$val" in   # KEY="value" and KEY='value' are fine too
       \"*\") val=${val#\"}; val=${val%\"} ;;
       \'*\') val=${val#\'}; val=${val%\'} ;;
@@ -171,12 +174,22 @@ if [ -f "$STATUSLINE_CONF" ]; then
       SHOW_RATE_LIMITS|SHOW_TOOLS|SHOW_AGENTS|SHOW_CCUSAGE|\
       SHOW_CONTEXT_BAR|SHOW_BURN_RATE|SHOW_GIT_AHEAD|SHOW_LINKS|SHOW_SESSION_NAME)
         case "$val" in
-          true|false) printf -v "$key" '%s' "$val" ;;
-          *) conf_err="$key='$val' is not true or false" ;;
-        esac ;;
-      CONTEXT_WARN_PCT|CONTEXT_CRIT_PCT|DAILY_BUDGET|SMART_ZONE_TOKENS)
-        case "$val" in
-          ''|*[!0-9]*) conf_err="$key='$val' is not a whole number" ;;
+          true) printf -v "$key" true; continue ;;
+          ''|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn]|1) ;;
+          [Ff][Aa][Ll][Ss][Ee]|[Nn][Oo]|[Oo][Ff][Ff]|0) ;;
+          *) conf_err="$key='$val' is not true or false — hidden" ;;
+        esac
+        printf -v "$key" false ;;
+      SMART_ZONE_TOKENS) SMART_ZONE_TOKENS=$val ;;   # checked below
+      CONTEXT_WARN_PCT|CONTEXT_CRIT_PCT|DAILY_BUDGET)
+        case "${val#[-+]}" in
+          ''|*[!0-9]*)
+            if [ "$key" = "DAILY_BUDGET" ]; then
+              DAILY_BUDGET=0   # a budget that is no whole number never alerted
+              conf_err="$key='$val' is not a whole number — budget alert off"
+            else
+              conf_err="$key='$val' is not a whole number — ignored"
+            fi ;;
           *) printf -v "$key" '%s' "$val" ;;
         esac ;;
     esac
@@ -812,7 +825,7 @@ if [ "$used" -ge "$CONTEXT_CRIT_PCT" ]; then
   printf "  \033[1;31m⚠ Context %s%% — compaction imminent\033[0m\n" "$used"
 fi
 
-[ -n "$conf_err" ] && printf "  \033[2m✗ statusline.conf: %s — ignored\033[0m\n" "$conf_err"
+[ -n "$conf_err" ] && printf "  \033[2m✗ statusline.conf: %s\033[0m\n" "$conf_err"
 
 print_smart_line "$smart_pct" "$ctx_tokens"
 
