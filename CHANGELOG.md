@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.8.2] — 2026-12-28
+
 ### Fixed
 - **Token-cost refreshes piled up while the cache was stale.** Every redraw
   started another `ccusage-cache.sh`, and on a large history one run outlasts
@@ -281,6 +283,7 @@ guessing at its contents, so it cannot bring the lost settings back.
   tool/agent activity, and daily/monthly token costs. Plugin marketplace support,
   one-liner installer, and Windows (Git Bash / MSYS2 / WSL) support.
 
+[1.8.2]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.8.0...v1.8.2
 [1.8.1]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.7.0...v1.7.1
