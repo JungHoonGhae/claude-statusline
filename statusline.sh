@@ -133,9 +133,59 @@ esac
 # ── Cache ─────────────────────────────────────────────────────────────────────
 # Per-user dir — a shared /tmp path collides (and leaks data) between users —
 # and per profile inside it, so two CLAUDE_CONFIG_DIRs never show each other's
-# limits or costs. Must match CACHE_DIR in ccusage-cache.sh.
-CACHE_DIR="${TMPDIR:-/tmp}/claude-statusline-$(id -u 2>/dev/null || echo "$EUID")/$CONFIG_HASH"
-mkdir -p "$CACHE_DIR" 2>/dev/null
+# limits or costs. Must match CACHE_DIR, private_dir and cache_is_private in
+# ccusage-cache.sh.
+CACHE_UID=$(id -u 2>/dev/null || echo "$EUID")
+CACHE_ROOT="${TMPDIR:-/tmp}/claude-statusline-$CACHE_UID"
+CACHE_DIR="$CACHE_ROOT/$CONFIG_HASH"
+
+# Make sure $1 is a real folder that belongs to this user and is closed to
+# everyone else (0700), creating it if needed. One `ls` answers type, owner and
+# mode together, and nobody else can replace a folder we own afterwards.
+private_dir() {
+  local mode owner
+  mkdir -m 700 "$1" 2>/dev/null
+  case "$OS_TYPE" in
+    MINGW*|MSYS*|CYGWIN*)   # no reliable modes here; the temp folder is per user
+      [ -d "$1" ] && [ ! -L "$1" ]
+      return ;;
+  esac
+  read -r mode _ owner _ < <(ls -ldn "$1" 2>/dev/null)
+  [ "$owner" = "$CACHE_UID" ] || return 1
+  case "$mode" in
+    drwx--[-S]---*) return 0 ;;
+    d????w*|d???????w*|d????????[tT]*)
+      # Others could write here, so start over empty. The sticky bit marks the
+      # folder as not emptied yet, for a run that comes by meanwhile.
+      chmod 1700 "$1" 2>/dev/null \
+        && find "$1" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || return 1 ;;
+    d*) ;;
+    *) return 1 ;;
+  esac
+  chmod u=rwx,go=,-t "$1" 2>/dev/null
+  read -r mode _ owner _ < <(ls -ldn "$1" 2>/dev/null)
+  case "$owner $mode" in "$CACHE_UID drwx--"[-S]---*) return 0 ;; esac
+  return 1
+}
+
+# True when CACHE_DIR can be used. Otherwise nothing in it may be read or written.
+cache_is_private() {
+  local base="${TMPDIR:-/tmp}" mode
+  [ -d "$base" ] || mkdir -p "$base" 2>/dev/null
+  case "$OS_TYPE" in
+    MINGW*|MSYS*|CYGWIN*) ;;
+    *)
+      # Open to everyone without the sticky bit: our folder could be swapped
+      read -r mode _ < <(ls -ldn "$base/." 2>/dev/null)
+      case "$mode" in d???????w[!tT]*) return 1 ;; esac ;;
+  esac
+  private_dir "$CACHE_ROOT" && private_dir "$CACHE_DIR"
+}
+
+# Without a cache every redraw would call the API and aggregate again, so the
+# sections that need one show this instead.
+cache_err=""
+cache_is_private || cache_err="no private cache folder at $CACHE_ROOT — set TMPDIR to a folder of your own"
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 # Defaults; overridable by environment, then by the conf file (conf wins).
@@ -601,10 +651,10 @@ else
 fi
 
 # API fallback: model-specific buckets (auto-detected) + Session/Weekly if stdin missing
-api_buckets=""; api_error=""
+api_buckets=""; api_error=$cache_err
 extra_enabled=""; extra_used_pct=""
 
-if [ "$SHOW_RATE_LIMITS" = "true" ]; then
+if [ "$SHOW_RATE_LIMITS" = "true" ] && [ -z "$cache_err" ]; then
   CACHE_FILE="$CACHE_DIR/usage.json"
   CACHE_TTL=120
 
@@ -703,9 +753,9 @@ ctx_c=$(ctx_color "$used")
 
 # ── ccusage Token Stats (cached 10 min, background refresh) ──────────────────
 has_ccusage=0
-cc_error=""
+cc_error=$cache_err
 
-if [ "$SHOW_CCUSAGE" = "true" ]; then
+if [ "$SHOW_CCUSAGE" = "true" ] && [ -z "$cache_err" ]; then
   SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
   CCUSAGE_CACHE="$CACHE_DIR/ccusage.json"
   CCUSAGE_TTL=600

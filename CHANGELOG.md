@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+- **The cache folder's owner and permissions are now checked.** Both scripts use
+  it only when it is a real folder of your own that is closed to other users
+  (0700). Your own folder with looser permissions is corrected, and emptied
+  first if others could write to it. When there is no such folder, the usage
+  API and token-cost lines show a dim hint and the rest of the statusline
+  renders as usual.
+
 ## [1.8.2] — 2026-12-28
 
 ### Fixed

@@ -73,7 +73,7 @@ jq --argjson now "$NOW" '
 iso() { python3 -c "import time,sys; print(time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime($NOW+int(sys.argv[1]))))" "$1"; }
 # Must match CACHE_DIR in statusline.sh
 CACHE_DIR="${TMPDIR:-/tmp}/claude-statusline-$(id -u)/$(printf %s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" | shasum -a 256 | cut -c1-8)"
-mkdir -p "$CACHE_DIR"
+(umask 077; mkdir -p "$CACHE_DIR")
 # Back up the user's real caches, restore on exit.
 [ -f "$CACHE_DIR/usage.json" ]   && cp "$CACHE_DIR/usage.json"   "$WORK/usage.bak"
 [ -f "$CACHE_DIR/ccusage.json" ] && cp "$CACHE_DIR/ccusage.json" "$WORK/ccusage.bak"

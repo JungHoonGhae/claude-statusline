@@ -1,7 +1,7 @@
 #!/bin/bash
 # Tests for the caches and statusline.conf: the single-flight lock in
-# ccusage-cache.sh, one cache per CLAUDE_CONFIG_DIR, and config values that are
-# assigned without being evaluated. Everything runs on synthetic transcripts in
+# ccusage-cache.sh, one cache per CLAUDE_CONFIG_DIR, the owner and permissions of
+# the cache folder, and config values that are assigned without being evaluated. Everything runs on synthetic transcripts in
 # a throwaway HOME/TMPDIR/CLAUDE_CONFIG_DIR; curl and security are stubs, so no
 # network, keychain or real ~/.claude is touched.
 #   bash scripts/test-cache.sh                      # tests this checkout
@@ -40,7 +40,7 @@ STUB
 # costs come from the built-in table.
 cat > "$tmp/bin/curl" <<'STUB'
 #!/bin/bash
-case "$*" in *oauth/usage*) ;; *) exit 22 ;; esac
+case "$*" in *oauth/usage*) echo x >> "$CLAUDE_CONFIG_DIR/api-calls" ;; *) exit 22 ;; esac
 case "$CLAUDE_CONFIG_DIR" in */a) u=11 ;; *) u=77 ;; esac
 printf '{"seven_day":{"utilization":%s,"resets_at":null}}' "$u"
 STUB
@@ -198,6 +198,69 @@ printf '#!/bin/bash\nexit 1\n' > "$tmp/bin/id"; chmod +x "$tmp/bin/id"
 rm -rf "$TMPDIR"; mkdir -p "$TMPDIR"; bash "$CC"; render >/dev/null; wait
 check "a failing id -u falls back to \$EUID" "claude-statusline-$EUID" "$(ls "$TMPDIR")"
 rm -f "$tmp/bin/id"
+
+# ── Cache folder: owner and permissions ───────────────────────────────────────
+root="$TMPDIR/claude-statusline-$(id -u)"
+prof="$root/$(printf %s "$CLAUDE_CONFIG_DIR" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-8)"
+perms() { ls -ld "$1" | cut -c1-10; }
+calls() { cat "$tmp/a/api-calls" 2>/dev/null | wc -l | tr -d ' '; }
+# A cache folder at $1 with recognizable values: 42% left, $4242
+fill() {
+  (umask 077; mkdir -p "$1")
+  echo '{"seven_day":{"utilization":58,"resets_at":null}}' > "$1/usage.json"
+  echo '{"today":{"totalCost":4242}}' > "$1/ccusage.json"
+}
+fresh() { wait; rm -rf "$TMPDIR" "$tmp/other" "$tmp/a/api-calls" "$tmp/started"; mkdir -p "$TMPDIR"; }
+# Draws twice; the folder in $2 must be neither read nor changed, and the rest
+# of the statusline must be there with one hint per section that needs a cache.
+refused() {
+  local before out
+  before=$(cd "$2" && find . | sort; cat "$2"/*.json "$2"/*/*.json 2>/dev/null)
+  out=$(render; render); bash "$CC" 2>/dev/null; wait
+  check "$1: header and hints only" "2 2 2 0" \
+    "$(for p in 'Opus 5' 'usage API: no private cache folder' 'ccusage: no private cache folder' '42% left\|4242'; do printf '%s\n' "$out" | grep -c "$p"; done | xargs)"
+  check "$1: left untouched" "$before" "$(cd "$2" && find . | sort; cat "$2"/*.json "$2"/*/*.json 2>/dev/null)"
+  check "$1: no request, no aggregation" "0 0" "$(calls) $(started)"
+}
+# What a redraw shows of the values above
+shown() { render | grep -oE '42% left|4242' | xargs; }
+
+fresh; bash "$CC"; render >/dev/null; wait
+check "a new cache folder is private" "drwx------ drwx------" "$(perms "$root") $(perms "$prof")"
+fresh; fill "$prof"
+check "a private folder is used as it is" "42% left 4242" "$(shown)"
+
+fresh; fill "$tmp/other/${prof##*/}"; ln -s "$tmp/other" "$root"
+refused "a link instead of the cache folder" "$tmp/other"
+fresh; fill "$tmp/other"; (umask 077; mkdir "$root"); ln -s "$tmp/other" "$prof"
+refused "a link instead of the profile folder" "$tmp/other"
+
+# As if this user had another id: the folder's owner is then someone else
+printf '#!/bin/bash\necho 5151515\n' > "$tmp/bin/id"; chmod +x "$tmp/bin/id"
+fresh; fill "$TMPDIR/claude-statusline-5151515/${prof##*/}"
+refused "a folder of another owner" "$TMPDIR/claude-statusline-5151515"
+rm -f "$tmp/bin/id"
+
+fresh; fill "$prof"; chmod 1777 "$TMPDIR"
+check "a shared parent with the sticky bit is fine" "42% left 4242" "$(shown)"
+chmod 777 "$TMPDIR"; refused "a shared parent without the sticky bit" "$prof"
+
+fresh; fill "$prof"; chmod 755 "$root" "$prof"
+check "a readable folder keeps its caches" "42% left 4242" "$(shown)"
+check "a readable folder is closed" "drwx------ drwx------" "$(perms "$root") $(perms "$prof")"
+for m in 775 777 1700; do
+  for d in "$root" "$prof"; do
+    fresh; fill "$prof"; chmod "$m" "$d"
+    out=$(shown); wait
+    check "mode $m on the $([ "$d" = "$root" ] && echo cache || echo profile) folder: emptied and closed" " drwx------ drwx------" "$out $(perms "$root") $(perms "$prof")"
+  done
+done
+
+fresh; : > "$tmp/file"
+out=$(TMPDIR="$tmp/file" render; TMPDIR="$tmp/file" render); wait
+check "no usable temp folder: hints, no request, no aggregation" "2 2 0 0" \
+  "$(printf '%s\n' "$out" | grep -c 'usage API: no private') $(printf '%s\n' "$out" | grep -c 'ccusage: no private') $(calls) $(started)"
+fresh
 
 # ── statusline.conf values ────────────────────────────────────────────────────
 export SHOW_RATE_LIMITS=false SHOW_CCUSAGE=false
