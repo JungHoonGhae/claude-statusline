@@ -6,16 +6,32 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
-### Fixed
-- **The cache folder's owner and permissions are now checked.** Both scripts use
-  it only when it is a real folder of your own that is closed to other users
-  (0700). Your own folder with looser permissions is corrected, and emptied
-  first if others could write to it. When there is no such folder, the usage
-  API and token-cost lines show a dim hint and the rest of the statusline
-  renders as usual.
-- **Values read from JSON are always treated as plain values.** Text stays one
-  piece of text and numbers must be numbers, whatever type a field has. A field
-  of an unexpected type no longer disturbs the rest of the statusline.
+## [1.8.3] — 2026-12-28
+
+Security release. Everyone should update.
+
+### Security
+- **On Linux systems that use the shared `/tmp`, another local user could run
+  commands with the permissions of the statusline's user.** Both scripts now use
+  the cache folder only when it is a real folder of your own that is closed to
+  other users (0700).
+- **Values from the usage API and from stdin can no longer run as shell code
+  either.** Every value read from JSON is now treated as plain text or as a
+  number, whatever its type. We found no way for a third party to attack
+  through these two paths.
+
+### Changed
+- Your own cache folder with looser permissions is closed to other users. If
+  others could write to it, it is emptied once, and the costs come back after
+  the next refresh.
+- When there is no safe cache folder, the usage API and token-cost lines show a
+  dim hint and the rest of the statusline renders as usual. Pointing `TMPDIR` to
+  a folder of your own brings them back.
+
+### Known limits
+- A `TMPDIR` inside a folder that other users can change is not fully protected.
+- Not verified on a real Git Bash. There, only links are refused; owner and
+  permissions are not checked.
 
 ## [1.8.2] — 2026-12-28
 
@@ -294,6 +310,7 @@ guessing at its contents, so it cannot bring the lost settings back.
   tool/agent activity, and daily/monthly token costs. Plugin marketplace support,
   one-liner installer, and Windows (Git Bash / MSYS2 / WSL) support.
 
+[1.8.3]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.8.2...v1.8.3
 [1.8.2]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.8.0...v1.8.2
 [1.8.1]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.7.1...v1.8.0
