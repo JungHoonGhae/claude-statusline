@@ -67,15 +67,23 @@ parse_iso_to_epoch() {
   esac
 }
 
+# First 8 hex digits of sha256(config dir): the suffix Claude Code >=2.1 gives
+# the profile's keychain item, reused to give each profile its own cache dir.
+# Must match config_hash in ccusage-cache.sh.
+config_hash() {
+  printf %s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" \
+    | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null || cksum; } | cut -c1-8
+}
+CONFIG_HASH=$(config_hash)
+
 get_oauth_token() {
   local cred_file
   case "$OS_TYPE" in
     Darwin)
       # Claude Code >=2.1 suffixes the keychain item with sha256(config dir)[:8];
       # older logins used the bare name. Newest scheme first.
-      local svc="Claude Code-credentials" cfg_hash
-      cfg_hash=$(printf %s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" | shasum -a 256 | cut -c1-8)
-      { security find-generic-password -s "$svc-$cfg_hash" -w 2>/dev/null \
+      local svc="Claude Code-credentials"
+      { security find-generic-password -s "$svc-$CONFIG_HASH" -w 2>/dev/null \
         || security find-generic-password -s "$svc" -w 2>/dev/null; } \
         | jq -r '.claudeAiOauth.accessToken // empty'
       return
@@ -123,8 +131,10 @@ case "$OS_TYPE" in
 esac
 
 # ── Cache ─────────────────────────────────────────────────────────────────────
-# Per-user dir — a shared /tmp path collides (and leaks data) between users
-CACHE_DIR="${TMPDIR:-/tmp}/claude-statusline-$(id -u 2>/dev/null || echo 0)"
+# Per-user dir — a shared /tmp path collides (and leaks data) between users —
+# and per profile inside it, so two CLAUDE_CONFIG_DIRs never show each other's
+# limits or costs. Must match CACHE_DIR in ccusage-cache.sh.
+CACHE_DIR="${TMPDIR:-/tmp}/claude-statusline-$(id -u 2>/dev/null || echo "$EUID")/$CONFIG_HASH"
 mkdir -p "$CACHE_DIR" 2>/dev/null
 
 # ── Configuration ─────────────────────────────────────────────────────────────
@@ -145,15 +155,43 @@ CONTEXT_CRIT_PCT=${CONTEXT_CRIT_PCT:-70}
 SMART_ZONE_TOKENS=${SMART_ZONE_TOKENS:-120000}
 DAILY_BUDGET=${DAILY_BUDGET:-0}
 
+# Values are assigned as plain text, never evaluated. SHOW_*: only `true` shows a
+# section. Every other value hides it, as it always has — `yes` and `1` included,
+# so that nothing hidden reappears on an update. Values that make no sense are
+# reported.
 STATUSLINE_CONF="${STATUSLINE_CONF:-$CLAUDE_DIR/statusline.conf}"
+conf_err=""
 if [ -f "$STATUSLINE_CONF" ]; then
   while IFS='=' read -r key val; do
     key=$(echo "$key" | tr -d '[:space:]')
-    val=$(echo "$val" | tr -d '[:space:]')
+    val=$(echo "${val%%#*}" | tr -d '[:space:]')
+    val=${val%;}
+    case "$val" in   # KEY="value" and KEY='value' are fine too
+      \"*\") val=${val#\"}; val=${val%\"} ;;
+      \'*\') val=${val#\'}; val=${val%\'} ;;
+    esac
     case "$key" in
-      SHOW_RATE_LIMITS|SHOW_TOOLS|SHOW_AGENTS|SHOW_CCUSAGE) eval "$key=$val" ;;
-      SHOW_CONTEXT_BAR|SHOW_BURN_RATE|SHOW_GIT_AHEAD|SHOW_LINKS|SHOW_SESSION_NAME) eval "$key=$val" ;;
-      CONTEXT_WARN_PCT|CONTEXT_CRIT_PCT|DAILY_BUDGET|SMART_ZONE_TOKENS) eval "$key=$val" ;;
+      SHOW_RATE_LIMITS|SHOW_TOOLS|SHOW_AGENTS|SHOW_CCUSAGE|\
+      SHOW_CONTEXT_BAR|SHOW_BURN_RATE|SHOW_GIT_AHEAD|SHOW_LINKS|SHOW_SESSION_NAME)
+        case "$val" in
+          true) printf -v "$key" true; continue ;;
+          ''|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn]|1) ;;
+          [Ff][Aa][Ll][Ss][Ee]|[Nn][Oo]|[Oo][Ff][Ff]|0) ;;
+          *) conf_err="$key='$val' is not true or false — hidden" ;;
+        esac
+        printf -v "$key" false ;;
+      SMART_ZONE_TOKENS) SMART_ZONE_TOKENS=$val ;;   # checked below
+      CONTEXT_WARN_PCT|CONTEXT_CRIT_PCT|DAILY_BUDGET)
+        case "${val#[-+]}" in
+          ''|*[!0-9]*)
+            if [ "$key" = "DAILY_BUDGET" ]; then
+              DAILY_BUDGET=0   # a budget that is no whole number never alerted
+              conf_err="$key='$val' is not a whole number — budget alert off"
+            else
+              conf_err="$key='$val' is not a whole number — ignored"
+            fi ;;
+          *) printf -v "$key" '%s' "$val" ;;
+        esac ;;
     esac
   done < <(grep -v '^\s*#' "$STATUSLINE_CONF" | grep -v '^\s*$')
 fi
@@ -596,7 +634,8 @@ if [ "$SHOW_RATE_LIMITS" = "true" ]; then
     usage_data=$(fetch_usage)
     # Any JSON object counts: plans without a 5h window (Ultra) have no .five_hour
     if [ -n "$usage_data" ] && echo "$usage_data" | jq -e 'type == "object"' >/dev/null 2>&1; then
-      echo "$usage_data" > "$CACHE_FILE"
+      # Rename into place so a concurrent render never reads half a file
+      echo "$usage_data" > "$CACHE_FILE.tmp.$$" && mv -f "$CACHE_FILE.tmp.$$" "$CACHE_FILE"
     fi
   fi
 
@@ -785,6 +824,8 @@ fi
 if [ "$used" -ge "$CONTEXT_CRIT_PCT" ]; then
   printf "  \033[1;31m⚠ Context %s%% — compaction imminent\033[0m\n" "$used"
 fi
+
+[ -n "$conf_err" ] && printf "  \033[2m✗ statusline.conf: %s\033[0m\n" "$conf_err"
 
 print_smart_line "$smart_pct" "$ctx_tokens"
 

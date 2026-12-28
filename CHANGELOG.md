@@ -6,6 +6,36 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.8.2] — 2026-12-28
+
+### Fixed
+- **Token-cost refreshes piled up while the cache was stale.** Every redraw
+  started another `ccusage-cache.sh`, and on a large history one run outlasts
+  the 10-minute cache, so `jq` processes accumulated. Now one refresh runs per
+  cache and the others exit at once, leaving the old numbers up. The lock lasts
+  exactly as long as its owner: a slow run keeps it, and one left by a killed
+  run is taken over by a single successor. TERM, INT and HUP also stop the
+  aggregating `jq` right away. (#14)
+- **Profiles no longer share caches.** `usage.json` and `ccusage.json` moved
+  into a directory per `CLAUDE_CONFIG_DIR` (named after the same hash as the
+  profile's keychain item), so one account's limits and costs never show up
+  under another. The LiteLLM price table is still shared. The first refresh
+  after updating rebuilds both caches. (#13)
+- **`statusline.conf` values are no longer evaluated by the shell.** Plain
+  values keep the effect they had: only `true` shows a section, and everything
+  else (`false`, `no`, `off`, `0`, but also `yes`, `1` and `TRUE`) hides it.
+  Values that make no sense now show a dim hint, including a decimal
+  `DAILY_BUDGET`, which never triggered an alert. A trailing `# comment`, as in
+  the README example, now works. Values that relied on the shell, such as
+  `$((20+10))` or `$VAR`, no longer do. (#13)
+- When `id -u` fails, the cache directory uses `$EUID` instead of `0`. (#13)
+- Both caches are written to a temp file and renamed into place, so a redraw
+  never reads a half-written one.
+
+### Added
+- `scripts/test-cache.sh`: tests for the lock, the per-profile caches and
+  `statusline.conf` parsing. `scripts/test-statusline.sh` runs it.
+
 ## [1.8.1] — 2026-12-03
 
 ### Fixed
@@ -253,6 +283,7 @@ guessing at its contents, so it cannot bring the lost settings back.
   tool/agent activity, and daily/monthly token costs. Plugin marketplace support,
   one-liner installer, and Windows (Git Bash / MSYS2 / WSL) support.
 
+[1.8.2]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.8.0...v1.8.2
 [1.8.1]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/JungHoonGhae/claude-statusline/compare/v1.7.0...v1.7.1

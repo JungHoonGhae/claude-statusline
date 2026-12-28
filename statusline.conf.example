@@ -3,6 +3,8 @@
 #
 # Or set STATUSLINE_CONF env var to use a different path.
 # Every option can also be set as an environment variable; the conf file wins.
+# SHOW_* shows a section only when it is exactly `true`; anything else hides it.
+# The other options take whole numbers. Values are never run as shell code.
 
 # ── Toggle Sections ───────────────────────────────────────────────────────────
 # SHOW_RATE_LIMITS=true     # Session/Weekly + per-model rate limit bars (Fable/Opus/Sonnet/...)

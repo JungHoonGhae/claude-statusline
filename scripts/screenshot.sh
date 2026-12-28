@@ -71,7 +71,8 @@ jq --argjson now "$NOW" '
 
 # ── Fake caches (per-model buckets + ccusage) ─────────────────────────────────
 iso() { python3 -c "import time,sys; print(time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime($NOW+int(sys.argv[1]))))" "$1"; }
-CACHE_DIR="${TMPDIR:-/tmp}/claude-statusline-$(id -u)"
+# Must match CACHE_DIR in statusline.sh
+CACHE_DIR="${TMPDIR:-/tmp}/claude-statusline-$(id -u)/$(printf %s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" | shasum -a 256 | cut -c1-8)"
 mkdir -p "$CACHE_DIR"
 # Back up the user's real caches, restore on exit.
 [ -f "$CACHE_DIR/usage.json" ]   && cp "$CACHE_DIR/usage.json"   "$WORK/usage.bak"

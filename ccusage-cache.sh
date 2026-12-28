@@ -44,11 +44,18 @@ days_ago() {
   esac
 }
 
-# Must match CACHE_DIR in statusline.sh
-CACHE_DIR="${TMPDIR:-/tmp}/claude-statusline-$(id -u 2>/dev/null || echo 0)"
+# Must match config_hash and CACHE_DIR in statusline.sh
+config_hash() {
+  printf %s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" \
+    | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null || cksum; } | cut -c1-8
+}
+CACHE_ROOT="${TMPDIR:-/tmp}/claude-statusline-$(id -u 2>/dev/null || echo "$EUID")"
+CACHE_DIR="$CACHE_ROOT/$(config_hash)"
 mkdir -p "$CACHE_DIR" 2>/dev/null
 CACHE_FILE="$CACHE_DIR/ccusage.json"
-PRICE_FILE="$CACHE_DIR/litellm-prices.json"
+CACHE_TMP="$CACHE_FILE.tmp.$$"
+PRICE_FILE="$CACHE_ROOT/litellm-prices.json"   # same for every profile
+LOCK="$CACHE_DIR/ccusage.lock"
 CACHE_TTL=600         # 10 minutes for a successful result
 ERROR_CACHE_TTL=60    # 1 minute for an error result
 PRICE_TTL=86400       # refresh the LiteLLM price table once a day
@@ -56,23 +63,93 @@ PROJECTS_DIR="$CLAUDE_DIR/projects"
 LITELLM_URL="https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 
 write_error() {
-  printf '{"error":"%s"}\n' "$1" > "$CACHE_FILE"
+  printf '{"error":"%s"}\n' "$1" > "$CACHE_TMP" && mv -f "$CACHE_TMP" "$CACHE_FILE"
   exit 0
 }
 
 # Check if cache is fresh. Error results expire faster so that fixing the
 # underlying cause recovers on the next refresh instead of showing a stale
 # error for the full 10 minutes.
-if [ -f "$CACHE_FILE" ]; then
+cache_is_fresh() {
+  local cache_age ttl=$CACHE_TTL
+  [ -f "$CACHE_FILE" ] || return 1
   cache_age=$(( $(date +%s) - $(get_mtime "$CACHE_FILE") ))
-  ttl=$CACHE_TTL
   if grep -q '"error"' "$CACHE_FILE" 2>/dev/null; then
     ttl=$ERROR_CACHE_TTL
   fi
-  if [ "$cache_age" -lt "$ttl" ]; then
-    exit 0  # cache is fresh
+  [ "$cache_age" -lt "$ttl" ]
+}
+cache_is_fresh && exit 0
+
+# ── Single-flight lock ────────────────────────────────────────────────────────
+# statusline.sh starts this script on every redraw while the cache is stale, and
+# one run can outlast CACHE_TTL on a large history. Only one run per cache may
+# aggregate; the rest exit and leave the old cache alone.
+#
+# The lock is a numbered file, ccusage.lock.N, holding the owner's pid; the
+# highest N is the current one. It is held for as long as its owner is running,
+# however long that takes, so a slow run is never mistaken for an abandoned one.
+# Exiting is what releases it, so a run killed with SIGKILL needs no cleanup:
+# its pid is gone (an empty file, from a run killed before it wrote its pid,
+# expires after a minute). Taking over means
+# creating N+1, which noclobber (O_EXCL) lets exactly one process do, and nobody
+# ever deletes or rewrites a lock that another run may hold.
+lock_is_held() {
+  local pid pids cmd
+  pids=$(cat "$1" 2>/dev/null)
+  if [ -z "$pids" ]; then
+    # Created, pid not written yet — unless the run died right there
+    [ $(( $(date +%s) - $(get_mtime "$1") )) -lt 60 ]
+    return
   fi
-fi
+  for pid in $pids; do
+    kill -0 "$pid" 2>/dev/null || continue
+    # The pid may have been reused by an unrelated process since
+    if [ -r "/proc/$pid/cmdline" ]; then
+      cmd=$(cat "/proc/$pid/cmdline" 2>/dev/null | tr '\0' ' ')
+    else
+      cmd=$(ps -ww -p "$pid" -o command= 2>/dev/null) || return 0
+    fi
+    case "$cmd" in
+      *"${0##*/}"*|*"${PRICE_FILE##*/}"*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+latest_lock() {
+  local f n max=0
+  for f in "$LOCK".*; do
+    n=${f##*.}
+    case "$n" in ''|*[!0-9]*) continue ;; esac
+    [ "$n" -gt "$max" ] && max=$n
+  done
+  echo "$max"
+}
+
+acquire_lock() {
+  local last f
+  last=$(latest_lock)
+  [ "$last" -gt 0 ] && lock_is_held "$LOCK.$last" && return 1
+  MY_LOCK="$LOCK.$((last + 1))"
+  ( set -C; echo "$$" > "$MY_LOCK" ) 2>/dev/null || return 1
+  # If this run was slow, others may have moved past N+1 and cleaned it up
+  if [ "$(latest_lock)" -ne $((last + 1)) ]; then
+    rm -f "$MY_LOCK"
+    return 1
+  fi
+  for f in "$LOCK".*; do
+    [ "${f##*.}" -lt "$last" ] 2>/dev/null && rm -f "$f"
+  done
+  return 0
+}
+
+acquire_lock || exit 0
+trap 'rm -f "$CACHE_TMP" "$PRICE_FILE.tmp.$$"' EXIT   # exiting is the release
+# $! is the aggregating jq (if it has started): stop it before letting go
+trap 'kill $! 2>/dev/null; wait; exit 143' TERM INT HUP
+rm -f "$CACHE_FILE".tmp.*   # left by a run killed with SIGKILL
+cache_is_fresh && exit 0    # another run finished between the check and the lock
 
 command -v jq >/dev/null 2>&1 || write_error "jq not found"
 case "$OS_TYPE" in
@@ -100,7 +177,8 @@ if command -v curl >/dev/null 2>&1; then
     fi
   fi
 fi
-[ -f "$PRICE_FILE" ] || echo '{}' > "$PRICE_FILE"
+# noclobber: another profile's run may have just put the real table there
+[ -f "$PRICE_FILE" ] || ( set -C; echo '{}' > "$PRICE_FILE" ) 2>/dev/null
 
 today=$(date +%Y-%m-%d)
 yest=$(days_ago 1)
@@ -110,9 +188,13 @@ d30=$(days_ago 30)
 # repeated API responses (the same message id + request id can reappear in
 # resumed sessions). Pricing: LiteLLM per-token rates keyed by the exact model
 # id, with a built-in per-family fallback ($/1M ÷ 1e6) for anything LiteLLM lacks.
-agg=$(find "$PROJECTS_DIR" -name '*.jsonl' -type f -mtime -31 -print0 2>/dev/null \
+#
+# Runs in the background so a signal is handled at once, not after jq is done.
+# `exec` makes $! the jq process itself, not a subshell (or the Windows wrapper
+# function) around it.
+find "$PROJECTS_DIR" -name '*.jsonl' -type f -mtime -31 -print0 2>/dev/null \
   | xargs -0 cat 2>/dev/null \
-  | jq -n --slurpfile prices "$PRICE_FILE" \
+  | exec jq -n --slurpfile prices "$PRICE_FILE" \
         --arg today "$today" --arg yest "$yest" --arg d30 "$d30" '
     ($prices[0] // {}) as $ll
     | def fallback_price($m):
@@ -159,10 +241,14 @@ agg=$(find "$PROJECTS_DIR" -name '*.jsonl' -type f -mtime -31 -print0 2>/dev/nul
           yesterday: {totalTokens: ($d[$yest].tokens  // 0), totalCost: ($d[$yest].cost  // 0)},
           last30:    {totalTokens: ([$d|to_entries[]|select(.key>=$d30)|.value.tokens]|add // 0),
                       totalCost:   ([$d|to_entries[]|select(.key>=$d30)|.value.cost]|add   // 0)} }
-  ' 2>/dev/null)
+  ' > "$CACHE_TMP" 2>/dev/null &
+# If only this script is killed, the jq it leaves behind still holds the lock.
+# (SIGKILL in the instant before this line can let one extra run through, once.)
+echo "$!" >> "$MY_LOCK"
+wait
 
-if [ -n "$agg" ] && echo "$agg" | jq -e '.today' >/dev/null 2>&1; then
-  echo "$agg" > "$CACHE_FILE"
+if [ -s "$CACHE_TMP" ] && jq -e '.today' "$CACHE_TMP" >/dev/null 2>&1; then
+  mv -f "$CACHE_TMP" "$CACHE_FILE"
 else
   write_error "usage aggregation failed"
 fi
