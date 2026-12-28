@@ -44,14 +44,62 @@ days_ago() {
   esac
 }
 
-# Must match config_hash and CACHE_DIR in statusline.sh
+# Must match config_hash, CACHE_DIR, private_dir and cache_is_private in statusline.sh
 config_hash() {
   printf %s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" \
     | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null || cksum; } | cut -c1-8
 }
-CACHE_ROOT="${TMPDIR:-/tmp}/claude-statusline-$(id -u 2>/dev/null || echo "$EUID")"
+CACHE_UID=$(id -u 2>/dev/null || echo "$EUID")
+CACHE_ROOT="${TMPDIR:-/tmp}/claude-statusline-$CACHE_UID"
 CACHE_DIR="$CACHE_ROOT/$(config_hash)"
-mkdir -p "$CACHE_DIR" 2>/dev/null
+
+# Make sure $1 is a real folder that belongs to this user and is closed to
+# everyone else (0700), creating it if needed. One `ls` answers type, owner and
+# mode together, and nobody else can replace a folder we own afterwards.
+private_dir() {
+  local mode owner
+  mkdir -m 700 "$1" 2>/dev/null
+  case "$OS_TYPE" in
+    MINGW*|MSYS*|CYGWIN*)   # no reliable modes here; the temp folder is per user
+      [ -d "$1" ] && [ ! -L "$1" ]
+      return ;;
+  esac
+  read -r mode _ owner _ < <(ls -ldn "$1" 2>/dev/null)
+  [ "$owner" = "$CACHE_UID" ] || return 1
+  case "$mode" in
+    drwx--[-S]---*) return 0 ;;
+    d????w*|d???????w*|d????????[tT]*)
+      # Others could write here, so start over empty. The sticky bit marks the
+      # folder as not emptied yet, for a run that comes by meanwhile.
+      chmod 1700 "$1" 2>/dev/null \
+        && find "$1" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || return 1 ;;
+    d*) ;;
+    *) return 1 ;;
+  esac
+  chmod u=rwx,go=,-t "$1" 2>/dev/null
+  read -r mode _ owner _ < <(ls -ldn "$1" 2>/dev/null)
+  case "$owner $mode" in "$CACHE_UID drwx--"[-S]---*) return 0 ;; esac
+  return 1
+}
+
+# True when CACHE_DIR can be used. Otherwise nothing in it may be read or written.
+cache_is_private() {
+  local base="${TMPDIR:-/tmp}" mode
+  [ -d "$base" ] || mkdir -p "$base" 2>/dev/null
+  case "$OS_TYPE" in
+    MINGW*|MSYS*|CYGWIN*) ;;
+    *)
+      # Open to everyone without the sticky bit: our folder could be swapped
+      read -r mode _ < <(ls -ldn "$base/." 2>/dev/null)
+      case "$mode" in d???????w[!tT]*) return 1 ;; esac ;;
+  esac
+  private_dir "$CACHE_ROOT" && private_dir "$CACHE_DIR"
+}
+
+if ! cache_is_private; then
+  echo "ccusage-cache.sh: no private cache folder at $CACHE_ROOT" >&2
+  exit 1
+fi
 CACHE_FILE="$CACHE_DIR/ccusage.json"
 CACHE_TMP="$CACHE_FILE.tmp.$$"
 PRICE_FILE="$CACHE_ROOT/litellm-prices.json"   # same for every profile

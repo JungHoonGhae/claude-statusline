@@ -56,7 +56,8 @@ echo '{
   non-null `utilization` render. A `null` `resets_at` means the window is idle → shows `idle`.
 - **Caches live in `${TMPDIR}/Codex-statusline-$(id -u)/<config-dir hash>/`** (per user and per
   `CLAUDE_CONFIG_DIR`; only the price table is shared). Both scripts compute the path, so keep
-  `config_hash` and `CACHE_DIR` identical in them.
+  `config_hash` and `CACHE_DIR` identical in them. Both use a cache folder only if
+  `cache_is_private` accepts it (own, real, 0700); keep that and `private_dir` identical too.
 - **Responsive layout** is driven by `$COLUMNS` (Codex exports it). Three tiers gated
   by `COMPACT_COLS`/`WIDE_COLS`; thresholds are tuned to measured visible line widths.
 - **OSC 8 hyperlinks** (`osc_link`) return *literal* escape sequences so they survive the

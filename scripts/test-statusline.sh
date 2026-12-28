@@ -245,7 +245,7 @@ fi
 # 4d. Model-scoped weekly limits from limits[] and highest-utilization dedup
 lim_tmp="$tmp/lim_tmp"
 lim_cache="$lim_tmp/claude-statusline-$(id -u)/$(printf %s "$lim_tmp/cfg" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-8)"
-mkdir -p "$lim_cache"
+(umask 077; mkdir -p "$lim_cache")
 cat > "$lim_cache/usage.json" <<'EOF'
 {
   "seven_day": {"utilization": 57.0, "resets_at": "2099-01-03T09:00:00+00:00"},
