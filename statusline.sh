@@ -280,34 +280,43 @@ fi
 # ── Parse stdin from Claude Code ──────────────────────────────────────────────
 input=$(cat)
 
-eval "$(jq -r '
-  @sh "model=\(.model.display_name // "Unknown")",
-  @sh "used=\(.context_window.used_percentage // 0 | floor)",
-  @sh "ctx_size=\(.context_window.context_window_size // 0)",
-  @sh "ctx_tokens=\(if .context_window.current_usage then ((.context_window.current_usage.input_tokens // 0) + (.context_window.current_usage.cache_creation_input_tokens // 0) + (.context_window.current_usage.cache_read_input_tokens // 0)) else "" end)",
-  @sh "cwd=\(.workspace.current_dir // .cwd // "")",
-  @sh "cost=\(.cost.total_cost_usd // 0)",
-  @sh "duration_ms=\(.cost.total_duration_ms // 0)",
-  @sh "lines_added=\(.cost.total_lines_added // 0)",
-  @sh "lines_removed=\(.cost.total_lines_removed // 0)",
-  @sh "git_branch=\(.git.branch // "")",
-  @sh "git_dirty=\(.git.dirty // false)",
-  @sh "worktree=\(.worktree.name // .workspace.git_worktree // "")",
-  @sh "fast_mode=\(.fast_mode // false)",
-  @sh "effort=\(.effort.level // "")",
-  @sh "thinking=\(.thinking.enabled // false)",
-  @sh "exceeds_200k=\(.exceeds_200k_tokens // false)",
-  @sh "output_style=\(.output_style.name // "")",
-  @sh "agent_name=\(.agent.name // "")",
-  @sh "pr_number=\(.pr.number // "")",
-  @sh "pr_state=\(.pr.review_state // "")",
-  @sh "pr_url=\(.pr.url // "")",
-  @sh "session_name=\(.session_name // "")",
-  @sh "transcript_path=\(.transcript_path // "")",
-  @sh "stdin_5h_used=\(.rate_limits.five_hour.used_percentage // "")",
-  @sh "stdin_5h_reset=\(.rate_limits.five_hour.resets_at // "")",
-  @sh "stdin_7d_used=\(.rate_limits.seven_day.used_percentage // "")",
-  @sh "stdin_7d_reset=\(.rate_limits.seven_day.resets_at // "")"
+# jq filters for every value handed to eval. @sh alone is not enough: it turns
+# an array into several shell words. `s` always makes one quoted word, whatever
+# the type; `n` lets only a number through (else 0), `o` a number or nothing.
+JQ_DEFS='
+  def s: tostring | @sh;
+  def o: if type == "number" then . elif type == "string" then (tonumber? // "") else "" end;
+  def n: o | if . == "" then 0 else . end;
+'
+
+eval "$(jq -r "$JQ_DEFS"'
+  "model=\(.model.display_name // "Unknown" | s)",
+  "used=\(.context_window.used_percentage // 0 | n | floor | s)",
+  "ctx_size=\(.context_window.context_window_size // 0 | n | s)",
+  "ctx_tokens=\(if .context_window.current_usage then ((.context_window.current_usage.input_tokens | n) + (.context_window.current_usage.cache_creation_input_tokens | n) + (.context_window.current_usage.cache_read_input_tokens | n)) else "" end | s)",
+  "cwd=\(.workspace.current_dir // .cwd // "" | s)",
+  "cost=\(.cost.total_cost_usd // 0 | n | s)",
+  "duration_ms=\(.cost.total_duration_ms // 0 | n | s)",
+  "lines_added=\(.cost.total_lines_added // 0 | n | s)",
+  "lines_removed=\(.cost.total_lines_removed // 0 | n | s)",
+  "git_branch=\(.git.branch // "" | s)",
+  "git_dirty=\(.git.dirty // false | s)",
+  "worktree=\(.worktree.name // .workspace.git_worktree // "" | s)",
+  "fast_mode=\(.fast_mode // false | s)",
+  "effort=\(.effort.level // "" | s)",
+  "thinking=\(.thinking.enabled // false | s)",
+  "exceeds_200k=\(.exceeds_200k_tokens // false | s)",
+  "output_style=\(.output_style.name // "" | s)",
+  "agent_name=\(.agent.name // "" | s)",
+  "pr_number=\(.pr.number // "" | s)",
+  "pr_state=\(.pr.review_state // "" | s)",
+  "pr_url=\(.pr.url // "" | s)",
+  "session_name=\(.session_name // "" | s)",
+  "transcript_path=\(.transcript_path // "" | s)",
+  "stdin_5h_used=\(.rate_limits.five_hour.used_percentage // "" | o | s)",
+  "stdin_5h_reset=\(.rate_limits.five_hour.resets_at // "" | s)",
+  "stdin_7d_used=\(.rate_limits.seven_day.used_percentage // "" | o | s)",
+  "stdin_7d_reset=\(.rate_limits.seven_day.resets_at // "" | s)"
 ' <<< "$input")"
 
 # ── Ultracode ─────────────────────────────────────────────────────────────────
@@ -591,7 +600,8 @@ print_smart_line() {
 
 print_limit_line() {
   local label=$1 used_val=$2 reset_val=$3
-  [ -n "$used_val" ] || return
+  # $(( )) would evaluate anything that is not a plain number
+  case "$used_val" in ''|*[!0-9-]*) return ;; esac
   local left=$((100 - used_val))
   if [ "$RL_COMPACT" -eq 1 ]; then
     # Very narrow: 5 spaced dots, short reset, no "Resets in" ("left" stays —
@@ -690,14 +700,14 @@ if [ "$SHOW_RATE_LIMITS" = "true" ] && [ -z "$cache_err" ]; then
   fi
 
   if [ -s "$CACHE_FILE" ]; then
-    eval "$(jq -r '
-      @sh "api_5h_used=\(.five_hour.utilization // "" | if . != "" then (. | floor | tostring) else "" end)",
-      @sh "api_5h_reset=\(.five_hour.resets_at // "")",
-      @sh "api_7d_used=\(.seven_day.utilization // "" | if . != "" then (. | floor | tostring) else "" end)",
-      @sh "api_7d_reset=\(.seven_day.resets_at // "")",
-      @sh "extra_enabled=\(.extra_usage.is_enabled // false)",
-      @sh "extra_used_pct=\(if .extra_usage.utilization then (.extra_usage.utilization | floor | tostring) else "" end)",
-      @sh "api_error=\(if .error then (.error.message // .error.type // "unknown error") else "" end)"
+    eval "$(jq -r "$JQ_DEFS"'
+      "api_5h_used=\(.five_hour.utilization | o | if . != "" then floor else . end | s)",
+      "api_5h_reset=\(.five_hour.resets_at // "" | s)",
+      "api_7d_used=\(.seven_day.utilization | o | if . != "" then floor else . end | s)",
+      "api_7d_reset=\(.seven_day.resets_at // "" | s)",
+      "extra_enabled=\(.extra_usage.is_enabled // false | s)",
+      "extra_used_pct=\(.extra_usage.utilization | o | if . != "" then floor else . end | s)",
+      "api_error=\(if .error then (.error.message // .error.type // "unknown error") else "" end | s)"
     ' "$CACHE_FILE")"
 
     # Any seven_day_<bucket> with data (Opus/Sonnet/Fable/... — keys change over time).
@@ -741,7 +751,7 @@ if [ "$SHOW_RATE_LIMITS" = "true" ] && [ -z "$cache_err" ]; then
              | .rank = (if $fam then ($rank | index($fam)) else 99 end) )
       | group_by(.name) | map(sort_by(.used, .src) | last)
       | sort_by(.rank, .name)
-      | .[] | "\(.name)\t\(.used)\t\(.reset)"
+      | .[] | [.name, .used, (.reset | tostring)] | @tsv
     ' "$CACHE_FILE" 2>/dev/null)
 
     [ -z "$five_hour_used" ] && five_hour_used="$api_5h_used" && five_hour_reset="$api_5h_reset"
@@ -774,13 +784,13 @@ if [ "$SHOW_CCUSAGE" = "true" ] && [ -z "$cache_err" ]; then
   fi
 
   if [ -s "$CCUSAGE_CACHE" ] && [ -z "$cc_error" ]; then
-    eval "$(jq -r '
-      @sh "today_cost=\(.today.totalCost // 0)",
-      @sh "today_tokens=\(.today.totalTokens // 0 | floor)",
-      @sh "yest_cost=\(.yesterday.totalCost // 0)",
-      @sh "yest_tokens=\(.yesterday.totalTokens // 0 | floor)",
-      @sh "m30_cost=\(.last30.totalCost // 0)",
-      @sh "m30_tokens=\(.last30.totalTokens // 0 | floor)"
+    eval "$(jq -r "$JQ_DEFS"'
+      "today_cost=\(.today.totalCost // 0 | n | s)",
+      "today_tokens=\(.today.totalTokens // 0 | n | floor | s)",
+      "yest_cost=\(.yesterday.totalCost // 0 | n | s)",
+      "yest_tokens=\(.yesterday.totalTokens // 0 | n | floor | s)",
+      "m30_cost=\(.last30.totalCost // 0 | n | s)",
+      "m30_tokens=\(.last30.totalTokens // 0 | n | floor | s)"
     ' "$CCUSAGE_CACHE")"
 
     today_cost_str=$(printf '$%.2f' "$today_cost")

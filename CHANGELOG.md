@@ -13,6 +13,9 @@ All notable changes to this project are documented here. The format is based on
   first if others could write to it. When there is no such folder, the usage
   API and token-cost lines show a dim hint and the rest of the statusline
   renders as usual.
+- **Values read from JSON are always treated as plain values.** Text stays one
+  piece of text and numbers must be numbers, whatever type a field has. A field
+  of an unexpected type no longer disturbs the rest of the statusline.
 
 ## [1.8.2] — 2026-12-28
 

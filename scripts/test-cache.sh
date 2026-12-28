@@ -1,7 +1,8 @@
 #!/bin/bash
 # Tests for the caches and statusline.conf: the single-flight lock in
 # ccusage-cache.sh, one cache per CLAUDE_CONFIG_DIR, the owner and permissions of
-# the cache folder, and config values that are assigned without being evaluated. Everything runs on synthetic transcripts in
+# the cache folder, and values from outside (stdin, API, caches, transcripts,
+# config) that are never evaluated. Everything runs on synthetic transcripts in
 # a throwaway HOME/TMPDIR/CLAUDE_CONFIG_DIR; curl and security are stubs, so no
 # network, keychain or real ~/.claude is touched.
 #   bash scripts/test-cache.sh                      # tests this checkout
@@ -41,6 +42,7 @@ STUB
 cat > "$tmp/bin/curl" <<'STUB'
 #!/bin/bash
 case "$*" in *oauth/usage*) echo x >> "$CLAUDE_CONFIG_DIR/api-calls" ;; *) exit 22 ;; esac
+[ -n "$API_BODY" ] && { cat "$API_BODY"; exit; }
 case "$CLAUDE_CONFIG_DIR" in */a) u=11 ;; *) u=77 ;; esac
 printf '{"seven_day":{"utilization":%s,"resets_at":null}}' "$u"
 STUB
@@ -261,6 +263,117 @@ out=$(TMPDIR="$tmp/file" render; TMPDIR="$tmp/file" render); wait
 check "no usable temp folder: hints, no request, no aggregation" "2 2 0 0" \
   "$(printf '%s\n' "$out" | grep -c 'usage API: no private') $(printf '%s\n' "$out" | grep -c 'ccusage: no private') $(calls) $(started)"
 fresh
+
+# ── Values from outside stay values ───────────────────────────────────────────
+# Every field the scripts read, in every shape, one redraw each. A value that got
+# evaluated leaves a file named after its source, field and shape.
+mkdir -p "$tmp/evald" "$tmp/out"
+good_api='{"five_hour":{"utilization":10,"resets_at":null},"seven_day":{"utilization":20,"resets_at":null},"extra_usage":{"is_enabled":true,"utilization":5}}'
+good_cc='{"today":{"totalCost":1,"totalTokens":1},"yesterday":{"totalCost":1,"totalTokens":1},"last30":{"totalCost":1,"totalTokens":1}}'
+good_in='{"model":{"display_name":"M"},"cwd":"/","context_window":{"used_percentage":50,"context_window_size":1000000},"cost":{"total_cost_usd":1,"total_duration_ms":3600000}}'
+good_tx='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"1","name":"Read","input":{"file_path":"f"}},{"type":"tool_use","id":"2","name":"Agent","input":{"description":"d","subagent_type":"t"}}]}}'
+# probe <name> <in|api|cc|tx> <jq edit using $v, the value under test> <shape>
+probe() {
+  local id="$1.$4" v d in="$good_in" api="$good_api" cc="$good_cc" tx="$good_tx"
+  local m="$tmp/evald/$id"; d="$tmp/probe/$id"
+  case "$4" in
+    list)   v="[\"x\",\"touch\",\"$m\"]" ;;
+    object) v="{\"a\":[\"x\",\"touch\",\"$m\"]}" ;;
+    text)   v="\"';touch $m;'\\n\`touch $m\`\\n\$(touch $m)\\ntouch $m\\n\"" ;;
+    index)  v="\"a[\$(touch $m)]\"" ;;
+  esac
+  edit() { printf '%s' "$1" | "$real_jq" -c --argjson v "$v" "$2"; }
+  case "$2" in
+    in) in=$(edit "$in" "$3") ;; api) api=$(edit "$api" "$3") ;;
+    cc) cc=$(edit "$cc" "$3") ;; tx) tx=$(edit "$tx" "$3") ;;
+  esac
+  (umask 077; mkdir -p "$d/claude-statusline-$(id -u)/${prof##*/}")
+  printf '%s\n' "$api" > "$d/api"; printf '%s\n' "$tx" > "$d/tx"
+  printf '%s\n' "$cc" > "$d/claude-statusline-$(id -u)/${prof##*/}/ccusage.json"
+  [ "$1" = transcript_path ] || in=$(printf '%s' "$in" | "$real_jq" -c --arg t "$d/tx" '.transcript_path = $t')
+  printf '%s' "$in" | API_BODY="$d/api" TMPDIR="$d" bash "$S" > "$tmp/out/$id" 2>/dev/null
+}
+fresh; n=0
+while read -r name src edit; do
+  [ -n "$name" ] || continue
+  for shape in list object text index; do
+    probe "$name" "$src" "$edit" "$shape" &
+    n=$((n + 1)); [ $((n % 8)) -eq 0 ] && wait
+  done
+done <<'FIELDS'
+model in .model.display_name=$v
+used in .context_window.used_percentage=$v
+ctx_size in .context_window.context_window_size=$v
+ctx_input in .context_window.current_usage={input_tokens:$v}
+ctx_all in .context_window.current_usage={input_tokens:$v,cache_creation_input_tokens:$v,cache_read_input_tokens:$v}
+cwd in .cwd=$v
+current_dir in .workspace.current_dir=$v
+cost in .cost.total_cost_usd=$v
+duration in .cost.total_duration_ms=$v
+lines_added in .cost.total_lines_added=$v
+lines_removed in .cost.total_lines_removed=$v
+git_branch in .git.branch=$v
+git_dirty in .git.dirty=$v
+worktree in .worktree.name=$v
+git_worktree in .workspace.git_worktree=$v
+fast_mode in .fast_mode=$v
+effort in .effort.level=$v
+thinking in .thinking.enabled=$v
+exceeds_200k in .exceeds_200k_tokens=$v
+output_style in .output_style.name=$v
+agent_name in .agent.name=$v
+pr_number in .pr.number=$v
+pr_state in .pr={number:1,review_state:$v}
+pr_url in .pr={number:1,url:$v}
+session_name in .session_name=$v
+transcript_path in .transcript_path=$v
+stdin_5h_used in .rate_limits.five_hour.used_percentage=$v
+stdin_5h_reset in .rate_limits.five_hour={used_percentage:1,resets_at:$v}
+stdin_7d_used in .rate_limits.seven_day.used_percentage=$v
+stdin_7d_reset in .rate_limits.seven_day={used_percentage:1,resets_at:$v}
+api_5h_used api .five_hour.utilization=$v
+api_5h_reset api .five_hour.resets_at=$v
+api_7d_used api .seven_day.utilization=$v
+api_7d_reset api .seven_day.resets_at=$v
+extra_enabled api .extra_usage.is_enabled=$v
+extra_used api .extra_usage.utilization=$v
+api_error api .error.message=$v
+api_error_type api .error.type=$v
+bucket_used api .seven_day_opus={utilization:$v}
+bucket_reset api .seven_day_opus={utilization:1,resets_at:$v}
+bucket_noname api .seven_day_={utilization:1,resets_at:$v}
+bucket_key api .["seven_day_x\t\($v|tostring)\t"]={utilization:1}
+limit_percent api .limits=[{kind:"weekly_scoped",percent:$v,scope:{model:{display_name:"x"}}}]
+limit_name api .limits=[{kind:"weekly_scoped",percent:1,scope:{model:{display_name:"x\t\($v|tostring)\t"}}}]
+limit_reset api .limits=[{kind:"weekly_scoped",percent:1,resets_at:$v,scope:{model:{display_name:"x"}}}]
+limit_reset_line api .limits=[{kind:"weekly_scoped",percent:1,resets_at:"1\nx\t\($v|tostring)\t",scope:{model:{display_name:"x"}}}]
+today_cost cc .today.totalCost=$v
+today_tokens cc .today.totalTokens=$v
+yest_cost cc .yesterday.totalCost=$v
+yest_tokens cc .yesterday.totalTokens=$v
+m30_cost cc .last30.totalCost=$v
+m30_tokens cc .last30.totalTokens=$v
+cc_error cc .error=$v
+tool_name tx .message.content[0].name=$v
+tool_target tx .message.content[0].input.file_path=$v
+agent_desc tx .message.content[1].input.description=$v
+agent_type tx .message.content[1].input.subagent_type=$v
+FIELDS
+wait
+check "no outside value is evaluated ($n redraws)" "" "$(cd "$tmp/evald" && ls | xargs)"
+check "each of those redraws still has its header" "$n" "$(grep -l 'ctx .*%' "$tmp/out/"* | wc -l | tr -d ' ')"
+
+# The same for the transcripts ccusage-cache.sh adds up
+export CLAUDE_CONFIG_DIR="$tmp/c"; mkdir -p "$tmp/c/projects/x"; n=0
+for f in .message.model .message.id .requestId .timestamp .message.usage.input_tokens \
+         '(.message.usage|(.input_tokens,.output_tokens,.cache_read_input_tokens,.cache_creation_input_tokens))'; do
+  for v in "[\"x\",\"touch\",\"$tmp/evald/cc$n\"]" "\"';touch $tmp/evald/cc$n;'\\n\$(touch $tmp/evald/cc$n)\"" "\"a[\$(touch $tmp/evald/cc$n)]\""; do
+    fresh; msg 1 1000 | "$real_jq" -c --argjson v "$v" "$f = \$v" > "$tmp/c/projects/x/s.jsonl"
+    touch "$tmp/open"; bash "$CC"; render >/dev/null; wait; n=$((n + 1))
+  done
+done
+check "no transcript value is evaluated ($n aggregations)" "" "$(cd "$tmp/evald" && ls | grep '^cc[0-9]' | xargs)"
+export CLAUDE_CONFIG_DIR="$tmp/a"; fresh
 
 # ── statusline.conf values ────────────────────────────────────────────────────
 export SHOW_RATE_LIMITS=false SHOW_CCUSAGE=false
