@@ -6,6 +6,32 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+- **Token-cost refreshes piled up while the cache was stale.** Every redraw
+  started another `ccusage-cache.sh`, and on a large history one run outlasts
+  the 10-minute cache, so `jq` processes accumulated. Now one refresh runs per
+  cache and the others exit at once, leaving the old numbers up. The lock lasts
+  exactly as long as its owner: a slow run keeps it, and one left by a killed
+  run is taken over by a single successor. TERM, INT and HUP also stop the
+  aggregating `jq` right away. (#14)
+- **Profiles no longer share caches.** `usage.json` and `ccusage.json` moved
+  into a directory per `CLAUDE_CONFIG_DIR` (named after the same hash as the
+  profile's keychain item), so one account's limits and costs never show up
+  under another. The LiteLLM price table is still shared. The first refresh
+  after updating rebuilds both caches. (#13)
+- **`statusline.conf` values are no longer evaluated by the shell.** `SHOW_*`
+  takes `true` or `false`, the other options a whole number; anything else keeps
+  the previous value and shows a dim hint. Other spellings that happened to hide
+  a section (`no`, `off`, `0`) must become `false`. A trailing `# comment`, as
+  in the README example, now works. (#13)
+- When `id -u` fails, the cache directory uses `$EUID` instead of `0`. (#13)
+- Both caches are written to a temp file and renamed into place, so a redraw
+  never reads a half-written one.
+
+### Added
+- `scripts/test-cache.sh`: tests for the lock, the per-profile caches and
+  `statusline.conf` parsing. `scripts/test-statusline.sh` runs it.
+
 ## [1.8.1] — 2026-12-03
 
 ### Fixed

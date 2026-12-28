@@ -8,6 +8,8 @@
 #   - statusline.sh across locales (de_DE.UTF-8 / C), model-scoped limits[],
 #     ⚠️ 200k+ marker bytes, Windows paths & CRLF jq output, missing jq hint,
 #     responsive tiers, and ultracode badge suite
+#   - caches and config via scripts/test-cache.sh (single-flight lock, profiles,
+#     statusline.conf values)
 #
 # Usage: bash scripts/test-statusline.sh
 
@@ -242,8 +244,9 @@ fi
 
 # 4d. Model-scoped weekly limits from limits[] and highest-utilization dedup
 lim_tmp="$tmp/lim_tmp"
-mkdir -p "$lim_tmp/claude-statusline-$(id -u)"
-cat > "$lim_tmp/claude-statusline-$(id -u)/usage.json" <<'EOF'
+lim_cache="$lim_tmp/claude-statusline-$(id -u)/$(printf %s "$lim_tmp/cfg" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-8)"
+mkdir -p "$lim_cache"
+cat > "$lim_cache/usage.json" <<'EOF'
 {
   "seven_day": {"utilization": 57.0, "resets_at": "2099-01-03T09:00:00+00:00"},
   "seven_day_fable": {"utilization": 88.0, "resets_at": "2099-01-03T09:00:00+00:00"},
@@ -254,7 +257,7 @@ cat > "$lim_tmp/claude-statusline-$(id -u)/usage.json" <<'EOF'
 }
 EOF
 lim_out=$(printf '{"model":{"display_name":"Fable 5"},"cwd":"%s","context_window":{"used_percentage":10,"context_window_size":1000000},"cost":{"total_cost_usd":1}}' "$tmp" \
-  | TMPDIR="$lim_tmp" COLUMNS=160 STATUSLINE_CONF=/dev/null SHOW_CCUSAGE=false SHOW_TOOLS=false SHOW_AGENTS=false SHOW_LINKS=false bash "$S" 2>&1 | strip_ansi)
+  | CLAUDE_CONFIG_DIR="$lim_tmp/cfg" TMPDIR="$lim_tmp" COLUMNS=160 STATUSLINE_CONF=/dev/null SHOW_CCUSAGE=false SHOW_TOOLS=false SHOW_AGENTS=false SHOW_LINKS=false bash "$S" 2>&1 | strip_ansi)
 if echo "$lim_out" | grep -qE 'Fable.*0% left' && echo "$lim_out" | grep -qE 'Opus.*70% left'; then
   ok "model-scoped limits[] folds names and deduplicates to highest utilization"
 else
@@ -284,6 +287,13 @@ if bash "$REPO_ROOT/scripts/test-ultracode-badge.sh" >/dev/null; then
   ok "scripts/test-ultracode-badge.sh passes (28/28)"
 else
   bad "scripts/test-ultracode-badge.sh failed"
+fi
+
+# 4h. Cache suite: single-flight lock, per-profile caches, statusline.conf parsing
+if bash "$REPO_ROOT/scripts/test-cache.sh" >/dev/null; then
+  ok "scripts/test-cache.sh passes (lock, profiles, statusline.conf values)"
+else
+  bad "scripts/test-cache.sh failed"
 fi
 
 echo "---- $pass passed, $fail failed"
